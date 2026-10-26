@@ -65,7 +65,7 @@ test('both built-in games load and claim distinct ports', () => {
 
 test('built-in profiles keep the save filenames confirmed on real devices', () => {
   const { profiles } = loadAllGameProfiles()
-  assert.equal(profiles.get('thetower').saveFilename, 'playerInfo.dat')
+  assert.equal(profiles.get('thetower').saveFilename, 'tool_export.json')
   assert.equal(profiles.get('cifi').saveFilename, 'DATA.text')
   // CIFI's rolling backup is a real second file, not a spelling variant.
   assert.deepEqual([...profiles.get('cifi').alternateSaveFilenames], ['CifiBackup.text'])
@@ -81,7 +81,7 @@ test('port conflicts are reported rather than silently serving the wrong game', 
 
 test('USB order probes Download before the app directory', () => {
   const { profiles } = loadAllGameProfiles()
-  const paths = buildUsbPullPaths(profiles.get('thetower'))
+  const paths = buildUsbPullPaths(profiles.get('cifi'))
   const firstDownload = paths.findIndex(p => p.includes('/Download/'))
   const firstAppData = paths.findIndex(p => p.includes('/Android/data/'))
   // On a non-rooted phone /Android/data is unreadable, so probing it first
@@ -92,7 +92,7 @@ test('USB order probes Download before the app directory', () => {
 
 test('emulator order probes the app directory before Download', () => {
   const { profiles } = loadAllGameProfiles()
-  const paths = buildEmulatorPullPaths(profiles.get('thetower'))
+  const paths = buildEmulatorPullPaths(profiles.get('cifi'))
   const firstDownload = paths.findIndex(p => p.includes('/Download/'))
   const firstAppData = paths.findIndex(p => p.includes('/Android/data/'))
   assert.ok(firstAppData < firstDownload, 'app data must be probed first on an emulator')
@@ -101,7 +101,7 @@ test('emulator order probes the app directory before Download', () => {
 test('the internal /data/data path is always tried last', () => {
   const { profiles } = loadAllGameProfiles()
   for (const build of [buildUsbPullPaths, buildEmulatorPullPaths]) {
-    const paths = build(profiles.get('thetower'))
+    const paths = build(profiles.get('cifi'))
     const firstInternal = paths.findIndex(p => p.startsWith('/data/data/'))
     assert.ok(firstInternal > 0)
     // It needs root, so it usually fails; failing costs a round trip.
@@ -114,14 +114,14 @@ test('the internal /data/data path is always tried last', () => {
 
 test('paths cover every package and filename, with no duplicates', () => {
   const { profiles } = loadAllGameProfiles()
-  const tower = profiles.get('thetower')
-  const paths = buildUsbPullPaths(tower)
+  const cifi = profiles.get('cifi')
+  const paths = buildUsbPullPaths(cifi)
   assert.equal(new Set(paths).size, paths.length, 'duplicate probes waste a round trip each')
-  for (const pkg of tower.androidPackages) {
+  for (const pkg of cifi.androidPackages) {
     assert.ok(paths.some(p => p.includes(pkg)), `no path covers ${pkg}`)
   }
   // The legacy spelling is what some installs actually write.
-  assert.ok(paths.some(p => p.endsWith('/PlayerInfo.dat')))
+  assert.ok(paths.some(p => p.endsWith('/CifiBackup.text')))
 })
 
 test('LDCloud root reads stay scoped to one quoted save path', () => {

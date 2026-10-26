@@ -30,8 +30,8 @@ anyone distributing a modified build must publish their changes.
 - It does not read files belonging to any game you have not enabled.
 - It does not modify anything on your device. Pulls only.
 - It does not require root on ordinary supported devices. If a cloud phone grants
-  root only through `su` (including LDCloud), the bridge can use that read-only
-  route when ADB connectivity is available.
+  root only through `su`, other game profiles may use that read-only route when
+  ADB connectivity is available. The Tower always uses official exports without root.
 
 ## Install
 
@@ -42,24 +42,30 @@ npx adb-bridge
 Or download an installer from
 [Releases](https://github.com/TmRxJD/adb-bridge/releases).
 
+### The Tower exports
+
+Only the official `tool_export.json` export is supported for The Tower. In the game,
+open **Toggles > External Tools Export > Manual Export**, or enable **Auto Export for
+External Tools** to keep it current. On Android, the game writes the export to
+`Android/data/com.TechTreeGames.TheTower/files/tool_export.json` in device storage. Android work profiles and cloud devices may use a different
+user number in `/storage/emulated/<user>/`; the bridge discovers available users
+without privileged access. The bridge checks that folder and Download/Downloads for a copy of the same export.
+Native desktop discovery also reads only `tool_export.json`. After the first pull,
+the bridge monitors that export while the website is connected. An updated export
+notifies the site to pull again when its automatic-import option is enabled; this
+does not require linking a cloud-upload account. Native exports use a content hash,
+and Android exports use their modification timestamp and size.
+
+The Tower pulls do not use root, `su`, `run-as`, or private-save fallbacks.
+Raw `playerInfo.dat` saves are not supported. Attempting to bypass save-file encryption
+violates The Tower Terms of Service.
+
 ### LDCloud
 
-LDCloud normally runs beyond the local computer's ADB network, so the recommended
-path is the Tower Run Tracker Android companion app installed inside the cloud
-phone. In **LDCloud Assistant → ROOT Settings**, grant root to the tracker app,
-then use **Import Save → LDCloud → Read current LDCloud save**. The app reads the
-private save with `su` and passes it directly to the same decoder used by file and
-ADB imports; it does not modify the game.
-
-When an LDCloud instance exposes an ADB endpoint, this bridge also supports its
-common configuration: unprivileged `adbd` plus per-app `su`. The bridge tries a
-read-only `su -c cat` after normal app-storage access and before attempting to
-restart `adbd` as root. Enter the exposed ADB port in the tracker import page.
-
-For unattended transfers, the tracker import page can issue a scoped MacroDroid
-or Tasker pairing token. For a no-network workflow, copy `playerInfo.dat` to
-Download with a root file manager, export it through LDCloud Cloud Disk, and pick
-the exported file on the import page.
+Use the game's **External Tools Export** menu inside LDCloud. Download
+`tool_export.json` through LDCloud's file-sharing tools and select it on the import
+page. If your LDCloud instance exposes an ADB endpoint, the bridge can pull the
+same official export; it never attempts privileged access to the private save.
 
 ### The tray
 

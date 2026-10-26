@@ -17,7 +17,7 @@ import { discoverNativeHostSave, pullSave } from 'adb-bridge'
 import { towerProfile } from './profile.mjs'
 
 /**
- * Uploads runs found in playerInfo.dat straight to Appwrite, so imports work
+ * Uploads runs found in the official tool_export.json straight to Appwrite, so imports work
  * while the tracker website is closed.
  *
  * This deliberately calls the SAME canonical helpers the website uses

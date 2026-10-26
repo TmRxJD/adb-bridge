@@ -7,9 +7,11 @@ import { normalizeAdbExecError, requireAdbExecutable } from '../adb/adb-resolve.
 import { getLastEmulatorHost, setLastEmulatorHost } from '../bridge-config.mjs'
 import {
   buildEmulatorPullPaths,
+  buildTowerExportPaths,
+  isTowerExportPath,
   KNOWN_EMULATOR_ADB_HOSTS,
 } from './device-paths.mjs'
-import { bytesLookLikeSaveFile } from './save-bytes.mjs'
+import { bytesLookLikeSaveFile, bytesLookLikeTowerExport } from './save-bytes.mjs'
 import { resolveDeviceDisplayName } from '../adb/device-label.mjs'
 import {
   discoverNativeHostSave,
@@ -439,6 +441,7 @@ function shellQuote(value) {
  */
 export async function probeRemoteSaveStamp(serial, remotePath, profile) {
   if (!serial || !remotePath) return null
+  if (profile?.id === 'thetower' && !isTowerExportPath(profile, remotePath)) return null
   const statOf = file => `stat -c %y:%s ${shellQuote(file)} 2>/dev/null`
   const runAs = /^(?:run-as|staging-tmp):([^/]+)/.exec(remotePath)
   const suPath = remotePath.startsWith('su:') ? remotePath.slice(3) : null
@@ -779,7 +782,37 @@ async function discoverAndPullEmulator(serial, profile) {
   return null
 }
 
+/** Read Android's public user inventory without requesting privileged access. */
+export async function discoverTowerAndroidUsers(serial, run = runAdb) {
+  const ids = new Set()
+  try {
+    const current = String(await run(serial, ['shell', 'am', 'get-current-user'], ADB_PATH_PROBE_TIMEOUT_MS)).trim()
+    if (/^\d+$/.test(current)) ids.add(Number(current))
+  } catch { /* Some cloud images hide the current-user command. */ }
+  ids.add(0)
+  try {
+    const listing = String(await run(serial, ['shell', 'pm', 'list', 'users'], ADB_PATH_PROBE_TIMEOUT_MS))
+    for (const match of listing.matchAll(/UserInfo\{(\d+):/g)) ids.add(Number(match[1]))
+  } catch { /* Still probe the current user and Android's default external storage aliases. */ }
+  return [...ids].filter(id => Number.isSafeInteger(id) && id >= 0 && id <= 2147483647)
+}
+
+/** Export-only path: no package discovery, run-as, su, adb root, or broad filesystem search. */
+export async function pullTowerExport(serial, profile, pullPath = tryPullPath, userIds = [0]) {
+  for (const remotePath of buildTowerExportPaths(profile, userIds)) {
+    const pulled = await pullPath(serial, remotePath)
+    if (pulled && bytesLookLikeTowerExport(pulled.bytes)) return pulled
+  }
+  return null
+}
+
+export const TOWER_EXPORT_HELP = 'Open The Tower > Toggles > External Tools Export > Manual Export. '
+  + 'You can enable Auto Export for External Tools to keep tool_export.json up to date. '
+  + 'Select tool_export.json from the game files folder or copy that export to Download. '
+  + 'Raw saves are not supported. Attempting to bypass save-file encryption violates The Tower Terms of Service.'
+
 async function discoverAndPull(serial, profile, options = {}) {
+  if (profile.id === 'thetower') return pullTowerExport(serial, profile, tryPullPath, await discoverTowerAndroidUsers(serial))
   if (options.preferPhysicalDevice) {
     return discoverAndPullPhysical(serial, profile)
   }
@@ -812,7 +845,7 @@ async function tryPullOnSerialWithRetries(serial, profile, options = {}) {
     }
 
     try {
-      consoleUi?.log(`Pulling ${profile.saveFilename} from app storage…`, 0.55)
+      consoleUi?.log(`Pulling ${profile.saveFilename}${profile.id === 'thetower' ? ' export' : ' from app storage'}…`, 0.55)
       const result = await tryPullOnSerial(serial, profile, options)
       if (result) {
         consoleUi?.log(
@@ -839,6 +872,8 @@ async function tryPullOnSerialWithRetries(serial, profile, options = {}) {
  */
 export async function pullSave(profile, options = {}) {
   if (!profile) throw new TypeError('pullSave requires a game profile')
+  // Older user profiles must not reinstate raw-save paths or filenames.
+  if (profile.id === 'thetower') profile = { ...profile, saveFilename: 'tool_export.json', alternateSaveFilenames: [], extraDevicePaths: [] }
   const preferPhysical = Boolean(options.preferPhysicalDevice)
   const preferNativeHost = Boolean(options.preferNativeHost)
   const consoleUi = options.console
@@ -854,7 +889,7 @@ export async function pullSave(profile, options = {}) {
       return formatNativeHostPullResult(nativeOnly)
     }
     throw new BridgeSaveNotFoundError(
-      `Save file not found on this computer. Open ${profile.name} (native or store install), save your progress, then try again.`,
+      profile.id === 'thetower' ? TOWER_EXPORT_HELP : `Save file not found on this computer. Open ${profile.name} (native or store install), save your progress, then try again.`,
       'native-host',
     )
   }
@@ -947,7 +982,7 @@ export async function pullSave(profile, options = {}) {
     ? ' The bridge only reads from the game app folder (Android/data/…), not Download/Downloads.'
     : ` On Mac/Linux you can also install ${profile.name} natively, or connect an emulator/phone with USB debugging.`
   throw new BridgeSaveNotFoundError(
-    `Save file '${profile.saveFilename}' not found via ADB scan.${physicalHint} Open ${profile.name}, save your progress, then try again.`,
+    profile.id === 'thetower' ? TOWER_EXPORT_HELP : `Save file '${profile.saveFilename}' not found via ADB scan.${physicalHint} Open ${profile.name}, save your progress, then try again.`,
     lastTried,
   )
 }

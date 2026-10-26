@@ -28,3 +28,14 @@ export function bytesLookLikeSaveFile(bytes, options = {}) {
   if (bytes[0] === 0x1f && bytes[1] === 0x8b) return true
   return bytes.byteLength >= minBytes
 }
+
+/** The Tower bridge accepts only an unencrypted JSON export from the game menu. */
+export function bytesLookLikeTowerExport(bytes) {
+  if (!bytes?.byteLength) return false
+  try {
+    const value = JSON.parse(Buffer.from(bytes).toString('utf8').replace(/^\uFEFF/, ''))
+    return value !== null && typeof value === 'object' && !Array.isArray(value)
+  } catch {
+    return false
+  }
+}

@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { bytesLookLikeSaveFile } from './save-bytes.mjs'
+import { bytesLookLikeSaveFile, bytesLookLikeTowerExport } from './save-bytes.mjs'
 
 /**
  * Finds a game's save in a *desktop* install (macOS app, Steam) when there is
@@ -29,7 +29,8 @@ function describeNativeHost(profile) {
     // The preferences plist a sandboxed app writes is the strongest
     // "this really is that game's container" signal.
     prefsPlist: `${nativeHost.macBundleId}.plist`,
-    saveFilenameLower: profile.saveFilename.toLowerCase(),
+    saveFilenameLower: profile.id === 'thetower' ? 'tool_export.json' : profile.saveFilename.toLowerCase(),
+    exportOnly: profile.id === 'thetower',
     // Application Support layouts: bundle-id folder, or publisher/title.
     appSupportSubdirs:
       nativeHost.appSupportSubdirs?.length
@@ -79,7 +80,7 @@ function canonicalContainerDir(desc, home) {
 export function buildNativeHostSaveCandidates(profile, platform = process.platform) {
   const home = os.homedir()
   const candidates = []
-  const saveFilename = profile.saveFilename
+  const saveFilename = profile.id === 'thetower' ? 'tool_export.json' : profile.saveFilename
   const desc = describeNativeHost(profile)
 
   // A game with no nativeHost block has no desktop install to look in; the
@@ -136,10 +137,10 @@ export function buildNativeHostSaveCandidates(profile, platform = process.platfo
   })
 }
 
-async function readIfValidSave(absolutePath) {
+async function readIfValidSave(absolutePath, exportOnly = false) {
   try {
     const bytes = await fs.readFile(absolutePath)
-    if (bytesLookLikeSaveFile(bytes)) {
+    if (exportOnly ? bytesLookLikeTowerExport(bytes) : bytesLookLikeSaveFile(bytes)) {
       return bytes
     }
   } catch {
@@ -243,7 +244,7 @@ async function walkForSave(desc, roots) {
     for (const entry of entries) {
       const full = path.join(real, entry.name)
       if (entry.name.toLowerCase() === desc.saveFilenameLower) {
-        const bytes = await readIfValidSave(full)
+        const bytes = await readIfValidSave(full, desc.exportOnly)
         if (bytes) return full
       }
       if ((entry.isDirectory() || entry.isSymbolicLink()) && depth < MAC_WALK_MAX_DEPTH) {
@@ -290,7 +291,7 @@ async function discoverMacSave(desc, home) {
   for (const dir of knownDirs) {
     const file = await resolveSaveInDir(desc, dir)
     if (!file) continue
-    const bytes = await readIfValidSave(file)
+    const bytes = await readIfValidSave(file, desc.exportOnly)
     if (bytes) {
       return { source: desc.label, absolutePath: file, bytes }
     }
@@ -303,7 +304,7 @@ async function discoverMacSave(desc, home) {
   ]
   const found = await walkForSave(desc, searchRoots)
   if (found) {
-    const bytes = await readIfValidSave(found)
+    const bytes = await readIfValidSave(found, desc.exportOnly)
     if (bytes) {
       return { source: desc.label, absolutePath: found, bytes }
     }
@@ -324,7 +325,7 @@ export async function discoverNativeHostSave(profile, platform = process.platfor
     return discoverMacSave(desc, os.homedir())
   }
   for (const candidate of buildNativeHostSaveCandidates(profile, platform)) {
-    const bytes = await readIfValidSave(candidate.absolutePath)
+    const bytes = await readIfValidSave(candidate.absolutePath, profile.id === 'thetower')
     if (bytes) {
       return {
         source: candidate.source,
@@ -339,6 +340,7 @@ export async function discoverNativeHostSave(profile, platform = process.platfor
 export function formatNativeHostPullResult(native) {
   return {
     remotePath: `native:${native.source}:${native.absolutePath}`,
+    localPath: native.absolutePath,
     deviceSerial: 'native-host',
     base64: native.bytes.toString('base64'),
     byteLength: native.bytes.byteLength,

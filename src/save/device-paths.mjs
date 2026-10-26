@@ -96,6 +96,7 @@ function downloadPaths(profile) {
  * back to a Download-folder export is exactly what that path refuses to do.
  */
 export function buildUsbPullPaths(profile) {
+  if (profile.id === 'thetower') return buildTowerExportPaths(profile)
   return dedupe([
     ...downloadPaths(profile),
     ...appDataPaths(profile),
@@ -112,6 +113,7 @@ export function buildUsbPullPaths(profile) {
  * are almost always empty.
  */
 export function buildEmulatorPullPaths(profile) {
+  if (profile.id === 'thetower') return buildTowerExportPaths(profile)
   return dedupe([
     ...appDataPaths(profile),
     ...profile.extraDevicePaths,
@@ -132,3 +134,22 @@ export const KNOWN_EMULATOR_ADB_HOSTS = Object.freeze([
   '127.0.0.1:21503',
   '127.0.0.1:62001',
 ])
+
+/** The Tower only exposes official exports, including cloud/work-profile Android users. */
+export function buildTowerExportPaths(profile, userIds = [0]) {
+  const ids = [...new Set(userIds)].filter(id => Number.isSafeInteger(id) && id >= 0 && id <= 2147483647)
+  const roots = ids.flatMap(id => id === 0 ? EXTERNAL_ROOTS : [`/storage/emulated/${id}`])
+  const downloadDirs = roots.flatMap(root => [`${root}/Download`, `${root}/Downloads`])
+  const filename = 'tool_export.json'
+  return dedupe([
+    ...profile.androidPackages.flatMap(pkg => roots.map(root => `${root}/Android/data/${pkg}/files/${filename}`)),
+    ...downloadDirs.map(dir => `${dir}/${filename}`),
+  ])
+}
+
+/** Accept only a derived public export path, never an arbitrary remembered/profile path. */
+export function isTowerExportPath(profile, remotePath) {
+  const match = /^\/storage\/emulated\/(\d+)\//.exec(String(remotePath))
+  const userIds = match ? [Number(match[1])] : [0]
+  return buildTowerExportPaths(profile, userIds).includes(remotePath)
+}

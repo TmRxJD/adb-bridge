@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
 import fs from 'node:fs'
+import path from 'node:path'
+import { bytesLookLikeTowerExport } from './save-bytes.mjs'
 import fsp from 'node:fs/promises'
 import { discoverNativeHostSave } from './native-save-discovery.mjs'
 import { probeRemoteSaveStamp } from './pull-save.mjs'
@@ -9,7 +11,7 @@ import { isVerboseLogging } from '../log-level.mjs'
 import { recordSaveRead, recordUpload, recordUploadError } from '../activity.mjs'
 
 /**
- * Watches the local playerInfo.dat and uploads new runs when the game writes it,
+ * Watches the local game export and uploads new runs when the game writes it,
  * so runs reach the tracker without the website being open.
  *
  * The game rewrites the save repeatedly around a round ending, so writes are
@@ -35,6 +37,7 @@ export function createSaveWatcher(options = {}) {
   const debounceMs = options.debounceMs ?? DEBOUNCE_MS
   let scanIntervalMs = options.scanIntervalMs ?? getScanIntervalSeconds() * 1000
   const probeStamp = options.probeRemoteSaveStamp ?? probeRemoteSaveStamp
+  const discoverLocal = options.discoverNativeHostSave ?? discoverNativeHostSave
   // Injected rather than imported: the core must not depend on any one game's
   // save format or backend. See upload/uploader-plugin.mjs.
   const uploader = options.uploader ?? NO_UPLOADER
@@ -93,6 +96,7 @@ export function createSaveWatcher(options = {}) {
       }
       const bytes = await acquire()
       if (!bytes) return
+      if (profile?.id === 'thetower' && !bytesLookLikeTowerExport(bytes)) throw new Error('Only the official tool_export.json JSON export can be uploaded.')
       recordSaveRead(profile?.id)
       const hash = hashBytes(bytes)
       if (!opts.force && hash === lastHash) {
@@ -128,7 +132,7 @@ export function createSaveWatcher(options = {}) {
     try {
       const stat = await fsp.stat(watchedPath)
       // fs.watch fires several times per save; only react to real content changes.
-      if (stat.mtimeMs === lastMtimeMs) return
+      if (profile?.id !== 'thetower' && stat.mtimeMs === lastMtimeMs) return
       lastMtimeMs = stat.mtimeMs
       scheduleUpload('save changed')
     } catch {
@@ -138,9 +142,10 @@ export function createSaveWatcher(options = {}) {
 
   async function attach() {
     if (stopped || watcher) return true
-    const found = await discoverNativeHostSave(profile)
+    const found = await discoverLocal(profile)
     if (!found) return false
 
+    if (profile?.id === 'thetower' && path.basename(found.absolutePath).toLowerCase() !== 'tool_export.json') return false
     watchedPath = found.absolutePath
     try {
       lastMtimeMs = (await fsp.stat(watchedPath)).mtimeMs
@@ -149,7 +154,12 @@ export function createSaveWatcher(options = {}) {
     }
 
     try {
-      watcher = fs.watch(watchedPath, { persistent: false }, () => void onFsEvent())
+      // Watch the directory for Tower exports so atomic file replacement keeps working.
+      const target = profile?.id === 'thetower' ? path.dirname(watchedPath) : watchedPath
+      watcher = fs.watch(target, { persistent: false }, (_event, filename) => {
+        if (profile?.id === 'thetower' && filename && String(filename) !== path.basename(watchedPath)) return
+        void onFsEvent()
+      })
       watcher.on('error', () => {
         // Editors/games sometimes replace the inode; re-attach on the next sweep.
         detachWatcher()

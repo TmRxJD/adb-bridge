@@ -1,3 +1,4 @@
+import { createExportUpdateWatcher } from './save/export-update-watcher.mjs'
 import http from 'node:http'
 import { createRequire } from 'node:module'
 import { execFile } from 'node:child_process'
@@ -29,6 +30,7 @@ import {
   BridgeSaveNotFoundError,
   isPhysicalAppSavePath,
   pullSave,
+  TOWER_EXPORT_HELP,
 } from './save/pull-save.mjs'
 
 const execFileAsync = promisify(execFile)
@@ -150,6 +152,7 @@ function attachWebSocketHandlers(wss, ctx) {
   wss.on('connection', ws => {
     sendJson(ws, {
       type: 'HELLO',
+      exportWatch: profile.id === 'thetower',
       version: BRIDGE_VERSION,
       protocol: BRIDGE_PROTOCOL_VERSION,
       product: BRIDGE_PRODUCT,
@@ -168,6 +171,7 @@ function attachWebSocketHandlers(wss, ctx) {
       if (message?.type === 'PING') {
         sendJson(ws, {
           type: 'PONG',
+          exportWatch: profile.id === 'thetower',
           version: BRIDGE_VERSION,
           protocol: BRIDGE_PROTOCOL_VERSION,
           product: BRIDGE_PRODUCT,
@@ -292,6 +296,7 @@ function attachWebSocketHandlers(wss, ctx) {
       if (message?.type === 'SET_SCAN_INTERVAL') {
         const next = setScanIntervalSeconds(message.seconds)
         ctx.saveWatcher?.setScanInterval?.(next.scanIntervalSeconds * 1000)
+        ctx.exportWatcher?.setScanInterval(next.scanIntervalSeconds * 1000)
         sendJson(ws, { type: 'SETTINGS', ...settingsSnapshot(ctx) })
         return
       }
@@ -315,7 +320,7 @@ function attachWebSocketHandlers(wss, ctx) {
           })
           if (!found) {
             throw new Error(
-              `No save found. Open ${profile.name} (or start your emulator with ADB enabled), `
+              profile.id === 'thetower' ? TOWER_EXPORT_HELP : `No save found. Open ${profile.name} (or start your emulator with ADB enabled), `
               + 'save your progress, then try again.',
             )
           }
@@ -361,7 +366,7 @@ function attachWebSocketHandlers(wss, ctx) {
         const preferNativeHost = Boolean(message?.preferNativeHost)
         const consoleUi = new BridgePullConsole({ physical: preferPhysicalDevice })
         try {
-          const result = await pullSave(profile, {
+          const result = await ctx.pullSave(profile, {
             customPort,
             preferPhysicalDevice,
             preferNativeHost,
@@ -369,6 +374,7 @@ function attachWebSocketHandlers(wss, ctx) {
           })
           if (
             preferPhysicalDevice
+            && profile.id !== 'thetower'
             && result?.remotePath
             && !isPhysicalAppSavePath(result.remotePath)
           ) {
@@ -377,6 +383,7 @@ function attachWebSocketHandlers(wss, ctx) {
               result.deviceSerial,
             )
           }
+          await ctx.exportWatcher?.track(result)
           sendJson(ws, {
             type: 'SUCCESS',
             data: result.base64,
@@ -430,7 +437,7 @@ export function startGameBridge(profile, options = {}) {
   const port = options.port ?? profile.port
   const uploader = options.uploader ?? NO_UPLOADER
   const version = options.version ?? BRIDGE_VERSION
-  const ctx = { profile, uploader, saveWatcher: null }
+  const ctx = { profile, uploader, saveWatcher: null, exportWatcher: null, pullSave: options.pullSave ?? pullSave }
 
   // Watch the local save so linked accounts get uploads without the site open.
   // Only worth doing when something can actually receive them.
@@ -482,6 +489,15 @@ export function startGameBridge(profile, options = {}) {
     // bridges this replaces accepted any origin.
     verifyClient: ({ origin }) => isOriginAllowed(profile, origin),
   })
+  if (profile.id === 'thetower') {
+    ctx.exportWatcher = createExportUpdateWatcher({
+      profile,
+      intervalMs: options.exportWatchIntervalMs ?? getScanIntervalSeconds() * 1000,
+      probeStamp: options.exportProbeStamp,
+      hasClients: () => wss.clients.size > 0,
+      onUpdate: message => { for (const client of wss.clients) sendJson(client, message) },
+    })
+  }
   attachWebSocketHandlers(wss, ctx)
 
   /**
@@ -533,6 +549,7 @@ export function startGameBridge(profile, options = {}) {
     // off to an update, would hang with the port still bound. Drop the clients.
     close: () => new Promise(resolve => {
       ctx.saveWatcher?.stop?.()
+      ctx.exportWatcher?.stop()
       for (const client of wss.clients) client.terminate()
       wss.close()
       server.close(() => resolve())

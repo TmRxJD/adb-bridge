@@ -6,8 +6,8 @@
     "com.TechTreeGames.TheTower",
     "com.thetowergame"
   ],
-  "saveFilename": "playerInfo.dat",
-  "alternateSaveFilenames": ["PlayerInfo.dat"],
+  "saveFilename": "tool_export.json",
+  "alternateSaveFilenames": [],
   "allowedOrigins": [
     "https://the-tower-run-tracker.com",
     "https://www.the-tower-run-tracker.com",
@@ -19,10 +19,18 @@
     "macBundleId": "com.TechTreeGames.TheTower",
     "label": "macOS (The Tower app)",
     "appSupportSubdirs": [
-      ["com.TechTreeGames.TheTower"],
-      ["TechTreeGames", "The Tower"]
+      [
+        "com.TechTreeGames.TheTower"
+      ],
+      [
+        "TechTreeGames",
+        "The Tower"
+      ]
     ],
-    "appSupportNameHints": ["tower", "techtree"]
+    "appSupportNameHints": [
+      "tower",
+      "techtree"
+    ]
   },
   "uploader": "adb-bridge-uploader-thetower"
 }
