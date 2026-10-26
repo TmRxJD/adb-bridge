@@ -149,3 +149,17 @@ test('a user profile overrides a built-in of the same id', () => {
   assert.equal(overridden.builtin, false)
   assert.equal(overridden.saveFilename, 'save.dat')
 })
+
+
+test('The Tower literal Android persistentDataPath includes only official exports', () => {
+  const { profiles } = loadAllGameProfiles()
+  for (const build of [buildUsbPullPaths, buildEmulatorPullPaths]) {
+    const paths = build(profiles.get('thetower'))
+    const expected = [
+      '/storage/emulated/0/Android/data/com.TechTreeGames.TheTower/files/tool_export.json',
+    ]
+    const indices = expected.map(p => paths.indexOf(p))
+    assert.ok(indices.every(i => i >= 0))
+    assert.ok(paths.every(p => p.endsWith('/tool_export.json')))
+  }
+})
