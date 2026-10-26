@@ -50,7 +50,7 @@ test('old watcher stamps cannot issue privileged probes for The Tower', async ()
 })
 
 test('missing exports direct users to the official game menu and state the encryption rule', () => {
-  for (const text of ['Toggles', 'External Tools Export', 'Manual Export', 'Auto Export for External Tools', 'tool_export.json', 'Terms of Service']) assert.ok(TOWER_EXPORT_HELP.includes(text))
+  for (const text of ['Player ID five times', 'first export', 'Settings', 'Toggles', 'External Tools Export', 'Manual Export', 'Auto Export for External Tools', 'tool_export.json', 'Terms of Service']) assert.ok(TOWER_EXPORT_HELP.includes(text))
 })
 
 

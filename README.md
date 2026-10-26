@@ -44,9 +44,11 @@ Or download an installer from
 
 ### The Tower exports
 
-Only the official `tool_export.json` export is supported for The Tower. In the game,
-open **Toggles > External Tools Export > Manual Export**, or enable **Auto Export for
-External Tools** to keep it current. On Android, the game writes the export to
+Only the official `tool_export.json` export is supported for The Tower.
+**Tap your Player ID five times in the game to create the first export.** The
+**Manual Export** button appears after that first export. For subsequent exports,
+open **Settings > Toggles > External Tools Export > Manual Export**, or enable
+**Auto Export for External Tools** to keep it current. On Android, the game writes the export to
 `Android/data/com.TechTreeGames.TheTower/files/tool_export.json` in device storage. Android work profiles and cloud devices may use a different
 user number in `/storage/emulated/<user>/`; the bridge discovers available users
 without privileged access. The bridge checks that folder and Download/Downloads for a copy of the same export.
@@ -62,7 +64,8 @@ violates The Tower Terms of Service.
 
 ### LDCloud
 
-Use the game's **External Tools Export** menu inside LDCloud. Download
+Inside LDCloud, tap your Player ID five times to create the first export. After
+that, use **Settings > Toggles > External Tools Export > Manual Export**. Download
 `tool_export.json` through LDCloud's file-sharing tools and select it on the import
 page. If your LDCloud instance exposes an ADB endpoint, the bridge can pull the
 same official export; it never attempts privileged access to the private save.

@@ -793,7 +793,8 @@ export async function pullTowerExport(serial, profile, pullPath = tryPullPath, u
   return null
 }
 
-export const TOWER_EXPORT_HELP = 'Open The Tower > Toggles > External Tools Export > Manual Export. '
+export const TOWER_EXPORT_HELP = 'Tap your Player ID five times in The Tower to create the first export. '
+  + 'After the first export, open Settings > Toggles > External Tools Export > Manual Export. '
   + 'You can enable Auto Export for External Tools to keep tool_export.json up to date. '
   + 'Select tool_export.json from the game files folder or copy that export to Download. '
   + 'Raw saves are not supported. Attempting to bypass save-file encryption violates The Tower Terms of Service.'
