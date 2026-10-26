@@ -106,6 +106,9 @@ test('an npx-launched bin runs with node absent from PATH', () => {
   const { command, args } = nodeToolCommand('npx', ['--no-install', 'semver', '1.2.3'])
   const stripped = { ...process.env }
   for (const key of Object.keys(stripped)) if (key.toUpperCase() === 'PATH') stripped[key] = ''
+  // npm still needs a shell on Unix. Keep it absolute so this fixture isolates
+  // child node resolution rather than failing early because `sh` is off PATH.
+  if (process.platform !== 'win32') stripped.npm_config_script_shell = '/bin/sh'
   // The failure being fixed, reproduced -- so this test cannot pass vacuously.
   assert.throws(() => execFileSync(command, args, { env: stripped, encoding: 'utf8', stdio: 'pipe' }))
   const out = execFileSync(command, args, { env: nodeToolEnv(stripped), encoding: 'utf8' })
