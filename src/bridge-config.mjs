@@ -34,8 +34,8 @@ export const DEFAULT_CONFIG = Object.freeze({
    * the one line that matters.
    */
   logLevel: 'normal',
-  /** How often an emulator save is checked, since there is no local file to watch. */
-  scanIntervalSeconds: 60,
+  /** How often official exports are checked for background uploads. */
+  scanIntervalSeconds: 1800,
 })
 
 export const LOG_LEVELS = Object.freeze(['normal', 'verbose'])

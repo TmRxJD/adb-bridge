@@ -44,6 +44,7 @@ const DOMAIN_IDS = UPLOAD_DOMAINS.map(domain => domain.value)
  * league, not a plain tier, and only a tournament's highest wave counts.
  */
 export const SETTINGS_SCHEMA = Object.freeze([
+  { key: 'fullExportBackup', type: 'boolean', label: 'Back up full official export (private; replaces previous copy)' },
   { key: 'domains', type: 'multiselect', label: 'Upload these', options: UPLOAD_DOMAINS },
   { key: 'farmingSection', type: 'section', label: 'Skip farming runs that' },
   { key: 'farmingMinWaveOn', type: 'rule', label: 'ended before wave', inputs: [{ key: 'farmingMinWave', min: 1 }] },
@@ -132,16 +133,15 @@ function pickKnown(value, known) {
  * run-type choice has no successor and is dropped.
  */
 function upgradeLegacyFilters(source) {
-  if ('farmingMinWaveOn' in source || 'coinsOutlierOn' in source || 'farmingTierOn' in source) return source
   const upgraded = { ...source }
   const legacyMinWave = resolveOptionalInt(source.minWave, 0, 1_000_000)
-  if (legacyMinWave) {
-    upgraded.farmingMinWaveOn = true
-    upgraded.farmingMinWave = legacyMinWave
+  if (!('farmingMinWaveOn' in source) && legacyMinWave !== null) {
+    upgraded.farmingMinWaveOn = legacyMinWave > 0
+    if (legacyMinWave > 0 && !('farmingMinWave' in source)) upgraded.farmingMinWave = legacyMinWave
   }
-  if (source.farmingTierMin != null || source.farmingTierMax != null) upgraded.farmingTierOn = true
+  if (!('farmingTierOn' in source) && (source.farmingTierMin != null || source.farmingTierMax != null)) upgraded.farmingTierOn = true
   const legacyCoins = resolveOptionalInt(source.coinsBelowMedianPct ?? source.coinsAboveMedianPct, 1, 1000)
-  if (legacyCoins) {
+  if (!('coinsOutlierOn' in source) && legacyCoins) {
     upgraded.coinsOutlierOn = true
     upgraded.coinsOutlierPct = legacyCoins
   }
@@ -163,6 +163,7 @@ export function normalizeSettings(raw) {
     [farmingTierMin, farmingTierMax] = [farmingTierMax, farmingTierMin]
   }
   return {
+    fullExportBackup: source.fullExportBackup === true,
     domains: pickKnown(source.domains, DOMAIN_IDS),
     farmingMinWaveOn: on('farmingMinWaveOn'),
     farmingMinWave: wave('farmingMinWave'),
@@ -220,7 +221,11 @@ export function readSettings() {
 
 /** Merge, validate and persist; returns every value. */
 export function writeSettings(patch) {
-  const next = normalizeSettings({ ...readSettings(), ...(patch && typeof patch === 'object' ? patch : {}) })
+  // Translate an incoming protocol-3 patch before merging current settings.
+  // Otherwise modern default flags mask its legacy minWave and silently leave
+  // the farming rule disabled (or keep its old threshold).
+  const changes = upgradeLegacyFilters(patch && typeof patch === 'object' ? patch : {})
+  const next = normalizeSettings({ ...readSettings(), ...changes })
   const { domains, ...filters } = next
   writeConfig({ disabledDomains: DOMAIN_IDS.filter(id => !domains.includes(id)), filters })
   return next

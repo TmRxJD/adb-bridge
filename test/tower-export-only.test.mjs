@@ -87,7 +87,7 @@ test('a same-size export update is automatically pulled again on the next scan',
   watcher.stop()
 })
 
-test('native export updates and atomic replacements trigger automatic reads', async () => {
+test('scheduled native polling detects updates and atomic replacements', async () => {
   const fs = await import('node:fs/promises')
   const os = await import('node:os')
   const path = await import('node:path')
@@ -102,7 +102,7 @@ test('native export updates and atomic replacements trigger automatic reads', as
     resolveUpload = () => { clearTimeout(timeout); resolve() }
   })
   const watcher = createSaveWatcher({
-    profile: tower, debounceMs: 10, log: () => {},
+    profile: tower, debounceMs: 10, scanIntervalMs: 20, log: () => {},
     discoverNativeHostSave: async () => ({ absolutePath: file }),
     uploader: {
       isLinked: () => true, isAutoUploadEnabled: () => true,

@@ -31,7 +31,7 @@ export default [
     },
   },
   {
-    files: ['src/**/*.mjs', 'bin/**/*.js', 'scripts/**/*.mjs', 'plugins/**/*.mjs', 'shims/**/*.mjs', 'installer/**/*.mjs'],
+    files: ['src/**/*.mjs', 'bin/**/*.js', 'scripts/**/*.mjs', 'plugins/**/*.mjs', 'backend/**/*.mjs', 'shims/**/*.mjs', 'installer/**/*.mjs'],
     languageOptions: {
       ecmaVersion: 2023,
       sourceType: 'module',
@@ -48,6 +48,7 @@ export default [
         clearInterval: 'readonly',
         fetch: 'readonly',
         AbortController: 'readonly',
+        AbortSignal: 'readonly',
       },
     },
     rules: {

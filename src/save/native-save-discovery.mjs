@@ -341,6 +341,17 @@ async function discoverMacSave(desc, home, preferredFilename) {
  * @returns {Promise<{ source: string, absolutePath: string, bytes: Buffer } | null>}
  */
 export async function discoverNativeHostSave(profile, platform = process.platform) {
+  // Explicit official-export location avoids enumerating every sandbox container
+  // on unattended Macs. Never accept a private save through this override.
+  const configured = process.env.ADB_BRIDGE_TOWER_EXPORT_PATH
+  if (profile?.id === 'thetower' && configured) {
+    if (!path.isAbsolute(configured) || path.basename(configured) !== 'tool_export.json') {
+      throw new Error('ADB_BRIDGE_TOWER_EXPORT_PATH must be an absolute tool_export.json path.')
+    }
+    const bytes = await fs.readFile(configured, { signal: AbortSignal.timeout(10000) })
+    if (!bytesLookLikeTowerExport(bytes)) throw new Error('Configured Tower file is not an official JSON export.')
+    return { source: 'macOS (The Tower app)', absolutePath: configured, bytes }
+  }
   if (platform === 'darwin') {
     const desc = describeNativeHost(profile)
     // Android-only game: nothing on this Mac to find.

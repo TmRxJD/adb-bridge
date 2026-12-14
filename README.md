@@ -237,3 +237,11 @@ npm run verify:uploader:json -- \
   --expect-sdk-version 0.11.1 \
   --expect-platform-version 0.2.5
 ```
+
+### Full official export backup
+
+The Tower uploader supports a separate, default-off full-export backup switch.
+Its server function and isolated collection schema are documented in
+[`backend/latest-export/README.md`](backend/latest-export/README.md). Background
+upload polling defaults to 30 minutes; it never requests a game export or changes
+gameplay. It uploads an official export only when the game has written one.

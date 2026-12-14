@@ -1,3 +1,4 @@
+import { uploadFullExport } from './full-export.mjs'
 import {
   clearAccountLink,
   describeAccountLink,
@@ -90,6 +91,12 @@ const uploader = {
     if (previous && previous.sessionSecret !== exchanged.sessionSecret) {
       await revokeBridgeSession(previous)
     }
+    if (previous?.userId !== exchanged.userId) {
+      // Consent belongs to this person. Linking another tracker account must
+      // never inherit the previous account's background/full-export opt-ins.
+      setAutoUploadEnabled(false)
+      writeSettings({ fullExportBackup: false })
+    }
     return describeAccountLink()
   },
 
@@ -111,11 +118,13 @@ const uploader = {
     const settings = readSettings()
     const domainsEnabled = settings.domains
 
+    let retry = false
     let runs = { uploaded: 0, skipped: 0, total: 0 }
     if (domainsEnabled.includes('runs')) {
       try {
         runs = await uploadRunsFromSaveBytes(bytes, { log, filters: settings })
       } catch (error) {
+        retry = true
         log(`Run upload failed: ${error?.message || error}`)
       }
     }
@@ -132,7 +141,18 @@ const uploader = {
       }
     }
 
-    return { ...runs, domains, messages: summarize(runs, domains) }
+    let fullExport = { status: 'disabled' }
+    if (settings.fullExportBackup) {
+      try {
+        fullExport = await uploadFullExport(bytes, { optIn: true })
+      } catch (error) {
+        fullExport = { status: 'failed' }
+        log(error.message)
+      }
+    }
+    const messages = summarize(runs, domains)
+    if (fullExport.status === 'saved') messages.push('Latest full export backed up privately; previous copy replaced.')
+    return { ...runs, domains, fullExport, retry: retry || fullExport.status === 'failed', messages }
   },
 }
 

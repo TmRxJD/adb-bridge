@@ -119,3 +119,52 @@ test('a malformed schema field is dropped and reported, not drawn', () => {
   assert.deepEqual(fields.map(field => field.key), ['ok'])
   assert.equal(dropped.length, 4)
 })
+
+test('full export consent persists separately from domains and can be withdrawn', () =>
+  withHome(null, () => {
+    assert.equal(readSettings().fullExportBackup, false)
+    writeSettings({ fullExportBackup: true, domains: ['runs'] })
+    assert.equal(readSettings().fullExportBackup, true)
+    writeSettings({ domains: ['labs'] })
+    assert.equal(readSettings().fullExportBackup, true)
+    writeSettings({ fullExportBackup: false })
+    assert.equal(readSettings().fullExportBackup, false)
+  }))
+
+test('a protocol-3 minimum-wave update takes effect after modern defaults exist', async () => {
+  const { filterBattleRuns } = await import('../plugins/uploader-thetower/run-filters.mjs')
+  withHome(null, () => {
+    writeSettings({ domains: ['runs'], fullExportBackup: true })
+    writeSettings({ minWave: 1000 })
+    const settings = readSettings()
+    const short = { tier: 22, wave: 999, isTournament: false }
+    const boundary = { tier: 22, wave: 1000, isTournament: false }
+    const tournament = { tier: 23, wave: 320, isTournament: true }
+    const result = filterBattleRuns([short, boundary, tournament], settings)
+    assert.deepEqual(result.kept, [boundary, tournament])
+    assert.equal(result.filtered.farmingWave, 1)
+    assert.equal(settings.farmingMinWaveOn, true)
+    assert.equal(settings.farmingMinWave, 1000)
+    assert.equal(settings.tournamentMinWaveOn, false)
+    assert.equal(settings.fullExportBackup, true)
+    assert.deepEqual(settings.domains, ['runs'])
+  })
+})
+
+test('a legacy minimum-wave update replaces an existing minimum without resetting other settings', () =>
+  withHome(null, () => {
+    writeSettings({ farmingMinWaveOn: true, farmingMinWave: 100, tournamentKeepBest: true })
+    writeSettings({ minWave: 1000 })
+    assert.equal(readSettings().farmingMinWave, 1000)
+    assert.equal(readSettings().tournamentKeepBest, true)
+  }))
+
+test('legacy zero explicitly disables its farming rule, while explicit modern flags win', () =>
+  withHome(null, () => {
+    writeSettings({ farmingMinWaveOn: true, farmingMinWave: 1000 })
+    writeSettings({ minWave: 0 })
+    assert.equal(readSettings().farmingMinWaveOn, false)
+    writeSettings({ farmingMinWaveOn: false, farmingMinWave: 1200, minWave: 1000 })
+    assert.equal(readSettings().farmingMinWaveOn, false)
+    assert.equal(readSettings().farmingMinWave, 1200)
+  }))

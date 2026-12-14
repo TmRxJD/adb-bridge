@@ -18,9 +18,12 @@
     "run-upload.mjs",
     "run-filters.mjs",
     "session-exchange.mjs",
-    "README.md"
+    "README.md",
+    "full-export.mjs"
   ],
-  "engines": { "node": ">=18" },
+  "engines": {
+    "node": ">=18"
+  },
   "peerDependencies": {
     "adb-bridge": ">=0.5.0"
   },

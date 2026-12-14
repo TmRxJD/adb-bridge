@@ -74,3 +74,11 @@ test('a failed stamp probe falls back to pulling', async () => {
   assert.equal(calls.acquire, 2, 'with no stamp the watcher must not assume the save is unchanged')
   assert.equal(calls.upload, 2)
 })
+
+test('failed uploads retry unchanged bytes and unchanged remote stamps', async () => {
+  const { uploader, calls } = fakeUploader([Buffer.from('same')])
+  uploader.upload = async () => ({ retry: ++calls.upload === 1 })
+  const watcher = createSaveWatcher({ uploader, log: () => {}, probeRemoteSaveStamp: async () => 'A' })
+  await watcher.scanNow(); await watcher.scanNow(); await watcher.scanNow()
+  assert.equal(calls.upload, 2)
+})
