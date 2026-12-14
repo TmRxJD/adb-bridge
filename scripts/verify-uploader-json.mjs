@@ -97,6 +97,9 @@ try {
   assert.equal(runs[0].wave, 1234)
   assert.equal(runs[0].coinsEarned, 1e10)
   console.log('PASS: actual uploader extracts one official JSON battle (tier 8, wave 1234, coins 10000000000)')
+  const { verifyRoutedCloudWrites } = await import('./verify-routed-cloud-writes.mjs')
+  await verifyRoutedCloudWrites()
+  console.log('PASS: routed cloud writes scope both halves and recover after an interrupted pair')
   for (const name of ['@tmrxjd/platform', 'thetowersdk']) {
     const { root, manifest } = localPackages.get(name)
     const expected = values[name === 'thetowersdk' ? 'expect-sdk-version' : 'expect-platform-version']

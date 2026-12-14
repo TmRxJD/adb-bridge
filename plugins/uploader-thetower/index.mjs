@@ -8,12 +8,16 @@ import {
 import { exchangeLinkToken, revokeBridgeSession } from './session-exchange.mjs'
 import {
   SETTINGS_SCHEMA,
+  readConfig,
+  writeConfig,
   isAutoUploadEnabled,
   readSettings,
   setAutoUploadEnabled,
   writeSettings,
 } from './config.mjs'
 import { acquireSaveBytes, sumCounts, uploadRunsFromSaveBytes } from './run-upload.mjs'
+import { listBattleProfiles, uploadRoutedRuns } from './routed-run-upload.mjs'
+import { createBattleRouting } from './battle-routing.mjs'
 
 /**
  * The Tower's uploader for adb-bridge.
@@ -46,22 +50,39 @@ function summarize(runs, domains) {
   return messages
 }
 
+let routing
+const withRoutingLock = work => routing ? routing.exclusive(work) : work()
+
 const uploader = {
   isLinked: () => isAccountLinked(),
 
   isAutoUploadEnabled: () => isAutoUploadEnabled(),
 
   async setAutoUpload(enabled) {
-    setAutoUploadEnabled(enabled)
+    return withRoutingLock(() => setAutoUploadEnabled(enabled))
+  },
+
+  createBattleRouting({ discover }) {
+    routing = createBattleRouting({
+      discover,
+      getLink: readAccountLink,
+      readConfig,
+      writeConfig,
+      getProfiles: listBattleProfiles,
+      upload: (bytes, options) => uploadRoutedRuns(bytes, { ...options, filters: readSettings() }),
+    })
+    return routing
   },
 
   describeLink: () => describeAccountLink(),
 
   /** What uploads and how runs are filtered; drawn by the tray's settings window. */
-  settingsSchema: SETTINGS_SCHEMA,
+  get settingsSchema() {
+    return routing ? SETTINGS_SCHEMA.filter(field => field.key !== 'domains') : SETTINGS_SCHEMA
+  },
   getSettings: () => readSettings(),
   async setSettings(patch) {
-    return writeSettings(patch)
+    return withRoutingLock(() => writeSettings(patch))
   },
 
   /**
@@ -72,40 +93,19 @@ const uploader = {
    * and can be revoked there, or by unlinking.
    */
   async link(payload) {
-    const exchanged = await exchangeLinkToken({
-      endpoint: payload?.endpoint,
-      projectId: payload?.projectId,
-      userId: payload?.linkToken?.userId,
-      secret: payload?.linkToken?.secret,
-    })
-    // Replacing an existing link: drop the old session rather than orphaning it.
-    const previous = readAccountLink()
-    writeAccountLink({
-      endpoint: payload.endpoint,
-      projectId: payload.projectId,
-      sessionSecret: exchanged.sessionSecret,
-      userId: exchanged.userId,
-      username: exchanged.username ?? payload?.username,
-    })
-    if (previous && previous.sessionSecret !== exchanged.sessionSecret) {
-      await revokeBridgeSession(previous)
-    }
-    return describeAccountLink()
+    return withRoutingLock(() => linkAccount(payload))
   },
 
   async unlink() {
-    await revokeBridgeSession(readAccountLink())
-    clearAccountLink()
+    return withRoutingLock(async () => {
+      setAutoUploadEnabled(false)
+      await revokeBridgeSession(readAccountLink())
+      clearAccountLink()
+    })
   },
 
   acquireSaveBytes: options => acquireSaveBytes(options),
 
-  /**
-   * Upload whatever the enabled domains allow, from a save already in hand.
-   *
-   * Never throws for an ordinary failure: this runs from a file watcher, and a
-   * transient Appwrite error must not take the bridge down with it.
-   */
   async upload(bytes, options = {}) {
     const log = options.log ?? (() => {})
     const settings = readSettings()
@@ -134,6 +134,32 @@ const uploader = {
 
     return { ...runs, domains, messages: summarize(runs, domains) }
   },
+}
+
+async function linkAccount(payload) {
+  const exchanged = await exchangeLinkToken({
+    endpoint: payload?.endpoint,
+    projectId: payload?.projectId,
+    userId: payload?.linkToken?.userId,
+    secret: payload?.linkToken?.secret,
+  })
+  // Replacing an existing link: drop the old session rather than orphaning it.
+  const previous = readAccountLink()
+  writeAccountLink({
+    endpoint: payload.endpoint,
+    projectId: payload.projectId,
+    sessionSecret: exchanged.sessionSecret,
+    userId: exchanged.userId,
+    username: exchanged.username ?? payload?.username,
+  })
+  if (!previous || previous.userId !== exchanged.userId
+    || previous.endpoint !== payload.endpoint || previous.projectId !== payload.projectId) {
+    writeConfig({ autoUpload: false, battleRouting: null })
+  }
+  if (previous && previous.sessionSecret !== exchanged.sessionSecret) {
+    await revokeBridgeSession(previous)
+  }
+  return describeAccountLink()
 }
 
 export default uploader

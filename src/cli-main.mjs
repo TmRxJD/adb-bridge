@@ -43,6 +43,7 @@ Startup
 
 Updates (on by default: checked at start and every 6 hours)
   --auto-update / --no-auto-update  Turn automatic updates on or off
+  --routed-battle-uploads           Map Android Tower accounts to tracker profiles (default on Windows)
   --no-update                       Skip the check for this run only
 
 Other
@@ -67,6 +68,7 @@ function parseArgs(argv) {
     daemon: flags.has('--daemon'),
     skipIntro: flags.has('--skip-intro'),
     noUpdate: flags.has('--no-update'),
+    routedBattleUploads: process.platform === 'win32' || flags.has('--routed-battle-uploads'),
     autoUpdateOn: flags.has('--auto-update'),
     autoUpdateOff: flags.has('--no-auto-update'),
   }
@@ -227,7 +229,10 @@ export async function runCliMain(argv = process.argv.slice(2), log = console.log
   }
 
   const { startBridge } = await import('./bridge.mjs')
-  const bridgeOptions = { log, installPlugins: true, prepareAdb: true, takeOverPorts: true, watchConfig: true }
+  const bridgeOptions = {
+    log, installPlugins: true, prepareAdb: true, takeOverPorts: true, watchConfig: true,
+    routedBattleUploads: options.routedBattleUploads,
+  }
   let bridge = await startBridge(bridgeOptions)
 
   // A bridge that starts at sign-in and runs for weeks would otherwise only

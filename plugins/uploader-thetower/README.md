@@ -5,7 +5,7 @@ uploader plugin.
 
 With this installed and an account linked, new runs reach
 [the-tower-run-tracker.com](https://the-tower-run-tracker.com) a few seconds
-after the game writes its save — the website does not need to be open.
+after the game updates its official export. Once configured, uploads continue with the website closed.
 
 ## Install
 
@@ -48,6 +48,18 @@ adb-bridge  # then use the website's Unlink button
 
 or delete the file.
 
+## Android emulator accounts
+
+On Windows, open the bridge settings on the tracker import page to map each
+running Android game account to its tracker profile. Enable USB debugging or
+the emulator's ADB connection and create an official export inside The Tower
+for each account. An emulator's address may change without losing its mapping.
+
+Active mappings can send battle reports only. Main is available as an explicit
+profile choice. Linking and saving mappings leave automatic uploads paused
+unless you turn them on. Keep Auto Export for External Tools enabled in The
+Tower so the bridge can see new reports.
+
 ## Settings
 
 Change them from the ADB Bridge tray (**The Tower → Settings…**) or the
@@ -55,7 +67,7 @@ tracker's import page (the cog next to the bridge). Both draw the same form,
 which this plugin declares. They are stored in
 `~/.adb-bridge/uploaders/thetower/config.json`.
 
-**Upload these** — which data the bridge sends: battle reports, workshop, labs,
+Outside Android account routing, **Upload these** selects data including battle reports, workshop, labs,
 ultimate weapons, modules, cards, vault, bots, guardians, relics, lifetime. All
 on by default; a data type added in a later release starts on.
 
@@ -83,7 +95,7 @@ uploaded, and replaced — in the tray console and the import page.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `autoUpload` | `false` | Upload when the save changes. Linking from the site turns it on. |
+| `autoUpload` | `false` | Upload when the export changes. Turning this on in Android routing requires an enabled mapping. |
 
 These are per-game on purpose: turning auto-upload on for The Tower does not
 turn it on for any other game the bridge serves.

@@ -12,10 +12,12 @@
   "files": [
     "index.mjs",
     "account-link.mjs",
+    "battle-routing.mjs",
     "config.mjs",
     "domain-upload.mjs",
     "profile.mjs",
     "run-upload.mjs",
+    "routed-run-upload.mjs",
     "run-filters.mjs",
     "session-exchange.mjs",
     "README.md"

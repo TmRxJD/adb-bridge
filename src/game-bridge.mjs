@@ -1,3 +1,4 @@
+import { discoverTowerRoutingSources } from './save/pull-save.mjs'
 import { createExportUpdateWatcher } from './save/export-update-watcher.mjs'
 import http from 'node:http'
 import { createRequire } from 'node:module'
@@ -119,7 +120,7 @@ function settingsSnapshot(ctx) {
     game: ctx.profile.id,
     gameName: ctx.profile.name,
     account: supportsLinking(ctx.uploader) ? ctx.uploader.describeLink() : null,
-    autoUpload: ctx.uploader.isAutoUploadEnabled(),
+    autoUpload: (!ctx.routingRequired || Boolean(ctx.routing)) && ctx.uploader.isAutoUploadEnabled(),
     autoConnect: isAutoConnectEnabled(),
     lastDevice: getLastDevice(),
     ...pluginSettingsView(ctx.uploader),
@@ -176,7 +177,7 @@ function attachWebSocketHandlers(wss, ctx) {
           protocol: BRIDGE_PROTOCOL_VERSION,
           product: BRIDGE_PRODUCT,
           account: supportsLinking(uploader) ? uploader.describeLink() : null,
-          autoUpload: uploader.isAutoUploadEnabled(),
+          autoUpload: (!ctx.routingRequired || Boolean(ctx.routing)) && uploader.isAutoUploadEnabled(),
           autoConnect: isAutoConnectEnabled(),
           lastDevice: getLastDevice(),
           ...pluginSettingsView(uploader),
@@ -201,14 +202,14 @@ function attachWebSocketHandlers(wss, ctx) {
         }
         try {
           const account = await uploader.link(message)
-          if (typeof message.autoUpload === 'boolean') {
+          if (!ctx.routingRequired && typeof message.autoUpload === 'boolean') {
             await uploader.setAutoUpload?.(message.autoUpload)
           }
           console.log(`Linked ${profile.name} account${message.username ? ` (${message.username})` : ''}.`)
           sendJson(ws, {
             type: 'ACCOUNT_LINKED',
             account,
-            autoUpload: uploader.isAutoUploadEnabled(),
+            autoUpload: (!ctx.routingRequired || Boolean(ctx.routing)) && uploader.isAutoUploadEnabled(),
           })
         } catch (error) {
           sendJson(ws, {
@@ -226,14 +227,26 @@ function attachWebSocketHandlers(wss, ctx) {
         sendJson(ws, {
           type: 'ACCOUNT_LINKED',
           account: supportsLinking(uploader) ? uploader.describeLink() : null,
-          autoUpload: uploader.isAutoUploadEnabled(),
+          autoUpload: (!ctx.routingRequired || Boolean(ctx.routing)) && uploader.isAutoUploadEnabled(),
         })
         return
       }
 
       if (message?.type === 'SET_AUTO_UPLOAD') {
-        await uploader.setAutoUpload?.(Boolean(message.enabled))
-        sendJson(ws, { type: 'AUTO_UPLOAD_STATUS', ...settingsSnapshot(ctx) })
+        try {
+          if (ctx.routing) {
+            await ctx.routing.setAutoUpload(message.enabled === true, {
+              accountUserId: message.accountUserId,
+              revision: message.routingRevision,
+            })
+          } else {
+            if (ctx.routingRequired && message.enabled === true) throw new Error('Battle report routing is unavailable on this bridge.')
+            await uploader.setAutoUpload?.(Boolean(message.enabled))
+          }
+          sendJson(ws, { type: 'AUTO_UPLOAD_STATUS', ...settingsSnapshot(ctx) })
+        } catch (error) {
+          sendJson(ws, { type: 'ERROR', code: 'routing-invalid', message: error.message })
+        }
         return
       }
 
@@ -259,16 +272,32 @@ function attachWebSocketHandlers(wss, ctx) {
           })
           return
         }
-        if (message.type === 'SET_GAME_SETTINGS') {
-          await uploader.setSettings(message.values && typeof message.values === 'object' ? message.values : {})
+        try {
+          let routing
+          if (message.type === 'SET_GAME_SETTINGS') {
+            const values = message.values && typeof message.values === 'object' ? message.values : {}
+            if (Object.hasOwn(values, 'battleMappings')) {
+              if (!ctx.routing) throw new Error('Battle report routing is unavailable on this bridge.')
+              routing = await ctx.routing.setMappings(values.battleMappings, {
+                accountUserId: message.accountUserId,
+                revision: message.routingRevision,
+              })
+            } else {
+              await uploader.setSettings(values)
+            }
+          }
+          routing ??= await ctx.routing?.snapshot()
+          sendJson(ws, {
+            type: 'GAME_SETTINGS',
+            game: profile.id,
+            gameName: profile.name,
+            schema: normalizeSettingsSchema(uploader.settingsSchema, msg => console.log(`[${profile.id}] ${msg}`)),
+            values: uploader.getSettings(),
+            ...(routing ? { routing } : {}),
+          })
+        } catch (error) {
+          sendJson(ws, { type: 'ERROR', code: 'routing-invalid', message: error.message })
         }
-        sendJson(ws, {
-          type: 'GAME_SETTINGS',
-          game: profile.id,
-          gameName: profile.name,
-          schema: normalizeSettingsSchema(uploader.settingsSchema, msg => console.log(`[${profile.id}] ${msg}`)),
-          values: uploader.getSettings(),
-        })
         return
       }
 
@@ -308,6 +337,18 @@ function attachWebSocketHandlers(wss, ctx) {
           if (!uploader.isLinked()) {
             throw new Error(`No ${profile.name} account is linked on this bridge.`)
           }
+          if (ctx.routing) {
+            const result = await ctx.routing.run({
+              accountUserId: message.accountUserId,
+              revision: message.routingRevision,
+              sourceId: message.sourceId,
+              log: console.log,
+            })
+            recordUpload(profile.id, result)
+            sendJson(ws, { type: 'UPLOAD_RESULT', ...result })
+            return
+          }
+          if (ctx.routingRequired) throw new Error('Battle report routing is unavailable on this bridge.')
           const consoleUi = new BridgePullConsole({ physical: false })
           // Checks a native install first, then falls back to an adb pull, so
           // this works for emulator users exactly like Connect to Emulator does.
@@ -425,6 +466,26 @@ function attachWebSocketHandlers(wss, ctx) {
   })
 }
 
+function watchRoutedBattleReports(routing, profile) {
+  let timer
+  let running = false
+  function tick() {
+    if (running) return
+    running = true
+    void routing.run({ automatic: true, log: message => console.log(`[${profile.id}] ${message}`) })
+      .then(result => { if (result?.uploaded) recordUpload(profile.id, result) })
+      .catch(error => recordUploadError(profile.id, error))
+      .finally(() => { running = false })
+  }
+  function setScanInterval(interval) {
+    clearInterval(timer)
+    timer = setInterval(tick, interval)
+    timer.unref()
+  }
+  setScanInterval(getScanIntervalSeconds() * 1000)
+  return { setScanInterval, stop: () => clearInterval(timer) }
+}
+
 /**
  * Start one game's bridge on its own port.
  *
@@ -437,11 +498,15 @@ export function startGameBridge(profile, options = {}) {
   const port = options.port ?? profile.port
   const uploader = options.uploader ?? NO_UPLOADER
   const version = options.version ?? BRIDGE_VERSION
-  const ctx = { profile, uploader, saveWatcher: null, exportWatcher: null, pullSave: options.pullSave ?? pullSave }
+  const routingRequired = profile.id === 'thetower' && options.routedBattleUploads === true
+  const routing = routingRequired ? uploader.createBattleRouting?.({
+    discover: ({ discoverAll } = {}) => (options.discoverTowerRoutingSources ?? discoverTowerRoutingSources)(profile, { discoverAll }),
+  }) : undefined
+  const ctx = { profile, uploader, routing, routingRequired, saveWatcher: null, exportWatcher: null, pullSave: options.pullSave ?? pullSave }
 
   // Watch the local save so linked accounts get uploads without the site open.
   // Only worth doing when something can actually receive them.
-  if (options.watchSave !== false && uploader !== NO_UPLOADER) {
+  if (!routingRequired && options.watchSave !== false && uploader !== NO_UPLOADER) {
     void (async () => {
       try {
         const { createSaveWatcher } = await import('./save/save-watcher.mjs')
@@ -512,6 +577,7 @@ export function startGameBridge(profile, options = {}) {
       // port", so the requested value is not what a client should connect to.
       const bound = server.address()?.port ?? port
       console.log(`[${profile.id}] ${profile.name} listening on http://${host}:${bound}`)
+      if (routing && options.watchSave !== false) ctx.saveWatcher = watchRoutedBattleReports(routing, profile)
       resolve(true)
     })
 

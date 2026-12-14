@@ -199,7 +199,7 @@ async function connectKnownHostsParallel(hosts) {
  * @param {string | undefined} customPort
  * @param {{ lastHost?: string | null }} [options]
  */
-export async function resolveOnlineEmulatorTargets(customPort, { lastHost = null } = {}) {
+export async function resolveOnlineEmulatorTargets(customPort, { lastHost = null, discoverAll = false } = {}) {
   const hostPriority = buildKnownHosts(customPort, lastHost)
   await ensureAdbServer()
 
@@ -217,7 +217,7 @@ export async function resolveOnlineEmulatorTargets(customPort, { lastHost = null
   }
 
   const customPortTrimmed = String(customPort ?? '').trim()
-  const needsHostProbe = targets.length === 0 || /^\d{4,5}$/.test(customPortTrimmed)
+  const needsHostProbe = discoverAll || targets.length === 0 || /^\d{4,5}$/.test(customPortTrimmed)
 
   if (needsHostProbe) {
     const customOnly = /^\d{4,5}$/.test(customPortTrimmed)
@@ -230,10 +230,10 @@ export async function resolveOnlineEmulatorTargets(customPort, { lastHost = null
         }
       }
     }
-    if (targets.length === 0) {
+    if (discoverAll || targets.length === 0) {
       const hostsToProbe = customOnly
         ? hostPriority.slice(0, 1)
-        : hostPriority.filter(host => !(probedLastHost && host === lastHost))
+        : hostPriority.filter(host => !seen.has(host) && !(probedLastHost && host === lastHost))
       await connectKnownHostsParallel(hostsToProbe)
       for (const serial of await listDeviceSerials()) {
         add(serial)
@@ -973,4 +973,50 @@ export async function pullSave(profile, options = {}) {
     profile.id === 'thetower' ? TOWER_EXPORT_HELP : `Save file '${profile.saveFilename}' not found via ADB scan.${physicalHint} Open ${profile.name}, save your progress, then try again.`,
     lastTried,
   )
+}
+/** Resolve the live Android user and two independent device identifiers. */
+async function readTowerSourceIdentity(serial, run) {
+  const read = args => run(serial, ['shell', ...args], ADB_PATH_PROBE_TIMEOUT_MS)
+  const user = String(await read(['am', 'get-current-user'])).trim()
+  if (!/^\d{1,10}$/.test(user)) throw new Error('Could not determine the active Android user.')
+  const [androidId, bootId] = await Promise.all([
+    read(['settings', '--user', user, 'get', 'secure', 'android_id']),
+    read(['cat', '/proc/sys/kernel/random/boot_id']),
+  ])
+  if (!/^[\da-f]{16}$/i.test(androidId) || !/^[\da-f-]{36}$/i.test(bootId)) {
+    throw new Error('Could not verify the Android device identity.')
+  }
+  return { user, androidId: androidId.toLowerCase(), bootId: bootId.toLowerCase() }
+}
+
+/** One account export per active Android user. Download copies cannot prove provenance. */
+export async function discoverTowerRoutingSources(profile, deps = {}) {
+  if (profile?.id !== 'thetower') return []
+  const targets = await (deps.resolveTargets ?? resolveOnlineEmulatorTargets)(undefined, {
+    lastHost: getLastEmulatorHost(),
+    discoverAll: deps.discoverAll,
+  })
+  const run = deps.runAdb ?? runAdb
+  const pull = deps.tryPullPath ?? tryPullPath
+  return Promise.all(targets.map(async deviceSerial => {
+    let label = deviceSerial
+    try {
+      label = await (deps.resolveLabel ?? resolveDeviceDisplayName)(deviceSerial) || deviceSerial
+      const identity = await readTowerSourceIdentity(deviceSerial, run)
+      const userPaths = buildTowerExportPaths(profile, [Number(identity.user)])
+        .filter(remotePath => remotePath.includes('/Android/data/'))
+      for (const remotePath of userPaths) {
+        const found = await pull(deviceSerial, remotePath)
+        if (!found || !bytesLookLikeTowerExport(found.bytes)) continue
+        const after = await readTowerSourceIdentity(deviceSerial, run)
+        if (after.user !== identity.user || after.androidId !== identity.androidId || after.bootId !== identity.bootId) {
+          throw new Error('Android identity changed while reading the export.')
+        }
+        return { deviceSerial, label, ...identity, bytes: found.bytes }
+      }
+      throw new Error('Create an official export in the active Android user before mapping this device.')
+    } catch (error) {
+      return { deviceSerial, label, error: error instanceof Error ? error.message : String(error) }
+    }
+  }))
 }
