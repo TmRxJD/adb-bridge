@@ -8,16 +8,27 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-      - run: npm ci
+      - run: npm ci --omit=peer
       - run: npm run lint
       - run: npm run lint:syntax
       - run: npm test
+      - name: Verify the single-package install
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact="$(npm pack --pack-destination "$RUNNER_TEMP" --json | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8'))[0].filename")"
+          npm install --prefix "$RUNNER_TEMP/bridge-install" "$RUNNER_TEMP/$artifact" --omit=dev --no-fund --no-audit
+          node scripts/verify-uploader-json.mjs --installed-root "$RUNNER_TEMP/bridge-install" --test-home "$RUNNER_TEMP/bridge-home"
+          npm audit --prefix "$RUNNER_TEMP/bridge-install" --omit=dev --audit-level=high
 
   # A clean Windows runner is the sandbox for installer testing. It matters that
   # it is clean: local testing kept hitting a machine with Volta installed, whose

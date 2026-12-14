@@ -1,6 +1,6 @@
 {
   "name": "adb-bridge",
-  "version": "0.6.2",
+  "version": "0.7.0",
   "description": "Game-agnostic local ADB bridge: pulls save files from an Android device or emulator and serves them to a local website. One bridge, many games.",
   "license": "GPL-3.0-or-later",
   "type": "module",
@@ -17,14 +17,20 @@
   "files": [
     "bin",
     "src",
+    "plugins/uploader-thetower/*.mjs",
+    "installer/macos-export-bridge",
+    "dist/tower-platform.cjs",
     "LICENSE",
     "README.md",
     "CHANGELOG.md"
   ],
   "engines": {
-    "node": ">=18"
+    "node": ">=20"
   },
   "scripts": {
+    "build:tower-platform": "node scripts/build-tower-platform.mjs",
+    "prepack": "node scripts/build-tower-platform.mjs",
+    "pretest": "node scripts/build-tower-platform.mjs",
     "test": "node --test \"test/*.test.mjs\"",
     "verify:uploader:json": "node scripts/verify-uploader-json.mjs",
     "lint:syntax": "node scripts/check-syntax.mjs",
@@ -50,9 +56,15 @@
   },
   "homepage": "https://github.com/TmRxJD/adb-bridge#readme",
   "dependencies": {
-    "ws": "^8.18.0"
+    "@tmrxjd/tracker-languages": "0.1.23",
+    "appwrite": "^17.0.2",
+    "thetowersdk": "0.14.1",
+    "ws": "^8.23.2",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@tmrxjd/platform": "0.2.4",
+    "esbuild": "0.28.2",
     "eslint": "^9.39.5",
     "semver": "^7.8.5"
   }

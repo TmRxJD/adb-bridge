@@ -35,12 +35,21 @@ anyone distributing a modified build must publish their changes.
 
 ## Install
 
+Use Node.js 20 or newer.
+
 ```bash
 npx adb-bridge
 ```
 
 Or download an installer from
 [Releases](https://github.com/TmRxJD/adb-bridge/releases).
+
+For an existing npm installation, run `npm install -g adb-bridge@latest` and
+restart the bridge. The Tower uploader updates with the bridge. Existing
+settings and account links carry over, including on systems with an older
+separate uploader installed. If your macOS LaunchAgent runs a bridge checkout
+by absolute path, update that checkout or point the launcher to the installed
+entry using the [macOS launcher instructions](installer/macos-export-bridge/README.md).
 
 ### The Tower exports
 
@@ -207,33 +216,31 @@ one of the behaviours antivirus heuristics score as malware.
 ## Building from source
 
 ```bash
-npm install
+npm ci --omit=peer
 npm test
 ```
 
 ### Verify official JSON upload parsing
 
-With Node 22.20 or newer, run the real Tower uploader against built SDK and
-platform packages. `--dependencies-root` points to an isolated npm installation
-containing Appwrite, Zod and the tracker language package. Dependency redirects
-apply only to this process; package files and `node_modules` are not edited.
-The fixture must produce one battle with tier 8, wave 1234 and 10 billion coins.
+The uploader uses the official reader from `thetowersdk`. At build time,
+adb-bridge bundles the run and domain helpers from the public
+`@tmrxjd/platform@0.2.4` package pinned by integrity in `package-lock.json`.
+The helpers are GPL-3.0-or-later. The published package uses the generated
+bundle with the user-install dependencies listed in `package.json`.
 
 ```bash
-npm run verify:uploader:json -- \
-  --dependencies-root E:/verification/uploader-deps \
-  --sdk-root E:/verification/sdk/package \
-  --platform-root E:/verification/platform/package
+npm run build:tower-platform
+npm run verify:uploader:json
 ```
 
-After the updated platform is published, validate a fresh registry installation
-by omitting both prepared-package roots. This resolves the SDK actually installed
-for that platform. Optional expected-version flags pin a particular release;
-without them, future versions are judged by the same battle assertions.
+Pass `--installed-root <npm-install-prefix>` to verify the packed install.
+Pass `--test-home <new-directory>` to check installed startup and confirm
+that a stored backup opt-in stays inactive during Android routing.
 
-```bash
-npm run verify:uploader:json -- \
-  --dependencies-root E:/verification/fresh-uploader-deps \
-  --expect-sdk-version 0.11.1 \
-  --expect-platform-version 0.2.5
-```
+### Full official export backup
+
+The Tower uploader supports a separate, default-off full-export backup switch.
+Its server function and isolated collection schema are documented in
+[`backend/latest-export/README.md`](backend/latest-export/README.md). Background
+upload polling defaults to 30 minutes; it never requests a game export or changes
+gameplay. It uploads an official export only when the game has written one.

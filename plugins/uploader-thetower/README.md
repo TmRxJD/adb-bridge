@@ -4,24 +4,18 @@ Background run upload for **The Tower**, as an [adb-bridge](https://www.npmjs.co
 uploader plugin.
 
 With this installed and an account linked, new runs reach
-[the-tower-run-tracker.com](https://the-tower-run-tracker.com) a few seconds
-after the game updates its official export. Once configured, uploads continue with the website closed.
+[the-tower-run-tracker.com](https://the-tower-run-tracker.com) on the next
+scheduled check, every 30 minutes by default. Uploads continue with the website closed.
 
 ## Install
 
 ```bash
-npm install -g adb-bridge adb-bridge-uploader-thetower
+npm install -g adb-bridge@latest
 ```
 
-adb-bridge loads it automatically when The Tower is enabled. Without it, The
-Tower still works as a save bridge; you just import from the website instead.
-
-## Why it is a separate package
-
-Uploading means parsing The Tower's save format and talking to its Appwrite
-backend. That cannot be made game-agnostic, and putting it in adb-bridge would
-install the Appwrite SDK and the whole tracker platform package for everyone —
-including people who only play a different game.
+adb-bridge 0.7 bundles and loads the uploader when The Tower is enabled. An
+update preserves the game settings and linked account and uses the bundled
+uploader even if a separately installed copy still exists.
 
 ## Linking an account
 
@@ -67,7 +61,22 @@ tracker's import page (the cog next to the bridge). Both draw the same form,
 which this plugin declares. They are stored in
 `~/.adb-bridge/uploaders/thetower/config.json`.
 
-Outside Android account routing, **Upload these** selects data including battle reports, workshop, labs,
+**Back up full official export** is a separate opt-in for single-account
+uploads. It is off by default, including for existing installations. It uploads
+the original `tool_export.json` bytes to
+Appwrite's `cloud-saves/tracker_latest_export` collection through the authenticated
+`tower-latest-export` function. There is one fixed document ID per tracker user;
+transactional replacement rejects older exports and retries write conflicts.
+Gzip/base64 storage is lossless. Only the owner can read it; only the function
+can write it. No bucket, historical export documents, or public downloads.
+Turning this off stops future backups and retains the last successful copy.
+
+Background uploads poll every **30 minutes** by default. Frequent game file
+writes do not trigger extra uploads. The interval is configurable; Upload now
+is immediate. Unchanged content is skipped, and failed uploads retry next scan.
+
+Outside Android account routing, **Upload these** selects data including
+battle reports, workshop, labs,
 ultimate weapons, modules, cards, vault, bots, guardians, relics, lifetime. All
 on by default; a data type added in a later release starts on.
 
@@ -100,7 +109,6 @@ uploaded, and replaced — in the tray console and the import page.
 These are per-game on purpose: turning auto-upload on for The Tower does not
 turn it on for any other game the bridge serves.
 
-Needs adb-bridge 0.5.0 or later, which draws the rule sections. Filters saved
-by plugin 0.3.x are carried over to the farming rules.
+Filters saved by plugin 0.3.x are carried over to the farming rules.
 
 Licensed GPL-3.0-or-later.

@@ -1,16 +1,14 @@
 import { Account, Client, Databases, ID, Permission, Role, Query } from 'appwrite'
-import { decodePlayerInfoSaveBytes } from '@tmrxjd/platform/node'
+import { decodePlayerInfoSaveBytes } from 'thetowersdk/node'
+import { buildBattleRunDedupKeyFromBattleEntry, findBattleHistoryItems, looksLikeBattleRun } from 'thetowersdk/save'
 import {
-  buildBattleRunDedupKeyFromBattleEntry,
-  buildBattleRunDedupKeyFromStoredRun,
+  buildBattleRunDedupKeysFromStoredRun,
   buildStitchedTrackerRunFromBattleHistorySaveEntry,
   buildTrackerRunDocumentPermissions,
-  findBattleHistoryItems,
-  looksLikeBattleRun,
   softDeleteTrackerRunCloudDocuments,
   writeTrackerRunCloudDocumentPair,
   TRACKER_RUN_COLLECTION_IDS,
-} from '@tmrxjd/platform/tools'
+} from '../../dist/tower-platform.cjs'
 import { readAccountLink } from './account-link.mjs'
 import { filterBattleRuns, planTournamentKeepBest } from './run-filters.mjs'
 import { discoverNativeHostSave, pullSave } from 'adb-bridge'
@@ -103,26 +101,31 @@ async function assertSessionValid(client) {
 }
 
 /**
- * The account's recent runs, and their dedup keys. Soft-deleted runs keep their
+ * The account's runs, and their dedup keys. Soft-deleted runs keep their
  * key, so a run the user deleted is not uploaded again.
  */
-async function fetchRecentRuns(databases, userId) {
+export async function fetchRecentRuns(databases, userId) {
   const keys = new Set()
-  let docs
+  const docs = []
   try {
-    const res = await databases.listDocuments(RUNS_DATABASE_ID, TRACKER_RUN_COLLECTION_IDS.main, [
-      Query.equal('userId', userId),
-      Query.limit(100),
-      Query.orderDesc('$createdAt'),
-    ])
-    docs = res?.documents ?? []
+    let cursor = null
+    for (;;) {
+      const queries = [Query.equal('userId', userId), Query.limit(100), Query.orderAsc('$id')]
+      if (cursor) queries.push(Query.cursorAfter(cursor))
+      const res = await databases.listDocuments(RUNS_DATABASE_ID, TRACKER_RUN_COLLECTION_IDS.main, queries)
+      const page = res?.documents ?? []
+      docs.push(...page)
+      if (page.length < 100) break
+      const next = page.at(-1)?.$id
+      if (!next || next === cursor) throw new Error('Invalid run pagination cursor')
+      cursor = next
+    }
   } catch (error) {
     // A failed dedup read must not cause duplicate writes, so surface it.
     throw new Error(`Could not read existing runs for de-duplication: ${error?.message || error}`)
   }
   for (const doc of docs) {
-    const key = buildBattleRunDedupKeyFromStoredRun(doc)
-    if (key) keys.add(key)
+    for (const key of buildBattleRunDedupKeysFromStoredRun(doc)) if (key) keys.add(key)
   }
   return { keys, docs }
 }

@@ -1,15 +1,15 @@
 import { createHash } from 'node:crypto'
 import { Account, Client, Databases, Permission, Role, Query } from 'appwrite'
 import {
-  buildBattleRunDedupKeyFromBattleEntry,
-  buildBattleRunDedupKeyFromStoredRun,
+  buildBattleRunDedupKeysFromStoredRun,
   buildStitchedTrackerRunFromBattleHistorySaveEntry,
   buildTrackerRunDocumentPermissions,
   buildTrackerRunExtendedDocumentPayload,
   softDeleteTrackerRunCloudDocuments,
   writeTrackerRunCloudDocumentPair,
   TRACKER_RUN_COLLECTION_IDS,
-} from '@tmrxjd/platform/tools'
+} from '../../dist/tower-platform.cjs'
+import { buildBattleRunDedupKeyFromBattleEntry } from 'thetowersdk/save'
 import { filterBattleRuns, planTournamentKeepBest } from './run-filters.mjs'
 import { extractBattleRunsFromSave, sumCounts } from './run-upload.mjs'
 
@@ -164,8 +164,9 @@ export async function uploadRoutedRuns(bytes, options = {}) {
   const existing = new Map()
   for (const doc of storedDocs) {
     assertRunScope(doc, link.userId, profileId)
-    const dedupKey = buildBattleRunDedupKeyFromStoredRun(doc)
-    if (dedupKey) existing.set(dedupKey, [...(existing.get(dedupKey) ?? []), doc])
+    for (const dedupKey of buildBattleRunDedupKeysFromStoredRun(doc)) {
+      existing.set(dedupKey, [...(existing.get(dedupKey) ?? []), doc])
+    }
   }
   const pairWriter = scopedPairWriter(databases, link.userId, profileId)
 

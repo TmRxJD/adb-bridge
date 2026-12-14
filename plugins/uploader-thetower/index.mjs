@@ -1,3 +1,4 @@
+import { uploadFullExport } from './full-export.mjs'
 import {
   clearAccountLink,
   describeAccountLink,
@@ -22,13 +23,7 @@ import { createBattleRouting } from './battle-routing.mjs'
 /**
  * The Tower's uploader for adb-bridge.
  *
- * Upload cannot live in adb-bridge itself: it means parsing one game's save
- * format and talking to that game's backend, and doing it in the core would put
- * the Appwrite SDK and the whole tracker platform package into the install of
- * every user who only plays a different game. adb-bridge loads this only when
- * The Tower is enabled and this package is actually present.
- *
- * Implements the contract in adb-bridge's src/upload/uploader-plugin.mjs.
+ * The bridge loads this uploader only when The Tower is enabled.
  */
 
 /** Human-readable lines for the bridge to log, built from an upload result. */
@@ -78,11 +73,19 @@ const uploader = {
 
   /** What uploads and how runs are filtered; drawn by the tray's settings window. */
   get settingsSchema() {
-    return routing ? SETTINGS_SCHEMA.filter(field => field.key !== 'domains') : SETTINGS_SCHEMA
+    return routing ? SETTINGS_SCHEMA.filter(field => field.key !== 'domains' && field.key !== 'fullExportBackup') : SETTINGS_SCHEMA
   },
-  getSettings: () => readSettings(),
+  getSettings() {
+    const settings = readSettings()
+    return routing ? { ...settings, fullExportBackup: false } : settings
+  },
   async setSettings(patch) {
-    return withRoutingLock(() => writeSettings(patch))
+    return withRoutingLock(() => {
+      if (!routing) return writeSettings(patch)
+      const settings = readSettings()
+      writeSettings({ ...patch, domains: settings.domains, fullExportBackup: settings.fullExportBackup })
+      return uploader.getSettings()
+    })
   },
 
   /**
@@ -107,15 +110,21 @@ const uploader = {
   acquireSaveBytes: options => acquireSaveBytes(options),
 
   async upload(bytes, options = {}) {
+    if (routing) return { messages: ['Select a mapped Android account to upload battle reports.'] }
+
     const log = options.log ?? (() => {})
+    const link = readAccountLink()
+    if (!link) return { retry: true, messages: ['Link a tracker account before uploading.'] }
     const settings = readSettings()
     const domainsEnabled = settings.domains
 
+    let retry = false
     let runs = { uploaded: 0, skipped: 0, total: 0 }
     if (domainsEnabled.includes('runs')) {
       try {
-        runs = await uploadRunsFromSaveBytes(bytes, { log, filters: settings })
+        runs = await uploadRunsFromSaveBytes(bytes, { link, log, filters: settings })
       } catch (error) {
+        retry = true
         log(`Run upload failed: ${error?.message || error}`)
       }
     }
@@ -126,13 +135,26 @@ const uploader = {
     if (domainsEnabled.some(domain => domain !== 'runs')) {
       try {
         const { uploadDomainsFromSaveBytes } = await import('./domain-upload.mjs')
-        domains = await uploadDomainsFromSaveBytes(bytes, { log, domains: domainsEnabled })
+        domains = await uploadDomainsFromSaveBytes(bytes, { link, log, domains: domainsEnabled })
       } catch (error) {
+        retry = true
         log(`Domain upload failed: ${error?.message || error}`)
       }
     }
 
-    return { ...runs, domains, messages: summarize(runs, domains) }
+    let fullExport = { status: 'disabled' }
+    if (settings.fullExportBackup && readSettings().fullExportBackup
+      && readAccountLink()?.sessionSecret === link.sessionSecret) {
+      try {
+        fullExport = await uploadFullExport(bytes, { link, optIn: true })
+      } catch (error) {
+        fullExport = { status: 'failed' }
+        log(error.message)
+      }
+    }
+    const messages = summarize(runs, domains)
+    if (fullExport.status === 'saved') messages.push('Latest full export backed up privately; previous copy replaced.')
+    return { ...runs, domains, fullExport, retry: retry || fullExport.status === 'failed', messages }
   },
 }
 
@@ -145,6 +167,10 @@ async function linkAccount(payload) {
   })
   // Replacing an existing link: drop the old session rather than orphaning it.
   const previous = readAccountLink()
+  if (!previous || previous.userId !== exchanged.userId
+    || previous.endpoint !== payload.endpoint || previous.projectId !== payload.projectId) {
+    writeConfig({ autoUpload: false, battleRouting: null, filters: { ...readConfig().filters, fullExportBackup: false } })
+  }
   writeAccountLink({
     endpoint: payload.endpoint,
     projectId: payload.projectId,
@@ -152,10 +178,6 @@ async function linkAccount(payload) {
     userId: exchanged.userId,
     username: exchanged.username ?? payload?.username,
   })
-  if (!previous || previous.userId !== exchanged.userId
-    || previous.endpoint !== payload.endpoint || previous.projectId !== payload.projectId) {
-    writeConfig({ autoUpload: false, battleRouting: null })
-  }
   if (previous && previous.sessionSecret !== exchanged.sessionSecret) {
     await revokeBridgeSession(previous)
   }

@@ -1,8 +1,5 @@
 import assert from 'node:assert/strict'
-import { listBattleProfiles, uploadRoutedRuns } from '../plugins/uploader-thetower/routed-run-upload.mjs'
-import { TRACKER_RUN_COLLECTION_IDS } from '@tmrxjd/platform/tools'
 
-const { main, extended } = TRACKER_RUN_COLLECTION_IDS
 const missing = () => Object.assign(new Error('missing'), { code: 404, type: 'document_not_found' })
 const owner = { userId: 'owner', username: 'Example' }
 const altProfile = { profileId: 'alt', isPrimary: false }
@@ -17,7 +14,7 @@ const report = Buffer.from(JSON.stringify({
   }],
 }))
 
-function fakeDatabase({ failExtended = false, rejectProfile = false } = {}) {
+function fakeDatabase({ main, extended }, { failExtended = false, rejectProfile = false } = {}) {
   const reads = []
   const writes = []
   const collections = {
@@ -70,8 +67,9 @@ function fakeDatabase({ failExtended = false, rejectProfile = false } = {}) {
   return { collections, databases, reads, writes }
 }
 
-export async function verifyRoutedCloudWrites() {
-  const { databases, collections, reads, writes } = fakeDatabase({ failExtended: true })
+export async function verifyRoutedCloudWrites({ listBattleProfiles, uploadRoutedRuns }, collectionIds) {
+  const { main, extended } = collectionIds
+  const { databases, collections, reads, writes } = fakeDatabase(collectionIds, { failExtended: true })
   const options = { link: owner, getDatabases: async () => databases }
   assert.deepEqual((await listBattleProfiles(owner, options)).map(profile => profile.profileId), ['alt', 'main'])
   await assert.rejects(uploadRoutedRuns(report, options), /explicitly selected/)
@@ -113,9 +111,10 @@ export async function verifyRoutedCloudWrites() {
   await assert.rejects(uploadRoutedRuns(report, { ...options, profile: altProfile }), /changed/)
   assert.equal(writes.length, before)
 
-  const rejectsProfile = fakeDatabase({ rejectProfile: true })
+  const rejectsProfile = fakeDatabase(collectionIds, { rejectProfile: true })
   await assert.rejects(uploadRoutedRuns(report, {
     ...options, profile: altProfile, getDatabases: async () => rejectsProfile.databases,
   }), /profileId|target profile/)
   assert.equal(rejectsProfile.writes.length, 0, 'unprovisioned cloud schema must never fall back to Main')
+  return writes
 }

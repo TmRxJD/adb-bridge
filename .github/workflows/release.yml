@@ -24,8 +24,8 @@ jobs:
         with:
           node-version: 22
           registry-url: https://registry.npmjs.org
-      - run: npm ci
-      - run: npm test
+      - run: npm ci --omit=peer
+      - run: npm run lint && npm run lint:syntax && npm run lint:version-reach && npm test
       - name: Check the tag matches package.json
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
@@ -35,24 +35,34 @@ jobs:
             echo "Tag $tag does not match package.json $pkg" >&2
             exit 1
           fi
-      # Skipped when NPM_TOKEN is not configured, and tolerant of a version
-      # that is already on the registry -- publishing by hand and then tagging
-      # is a normal order of operations, and it should not fail the release
-      # that carries the installers.
+      - name: Verify the package that will be published
+        run: |
+          set -euo pipefail
+          artifact="$(npm pack --pack-destination "$RUNNER_TEMP" --json | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8'))[0].filename")"
+          echo "BRIDGE_TARBALL=$RUNNER_TEMP/$artifact" >> "$GITHUB_ENV"
+          npm install --prefix "$RUNNER_TEMP/bridge-install" "$RUNNER_TEMP/$artifact" --omit=dev --no-fund --no-audit
+          node scripts/verify-uploader-json.mjs --installed-root "$RUNNER_TEMP/bridge-install" --test-home "$RUNNER_TEMP/bridge-home"
+          npm audit --prefix "$RUNNER_TEMP/bridge-install" --omit=dev --audit-level=high
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
-          if [ -z "${NODE_AUTH_TOKEN:-}" ]; then
-            echo "::warning::NPM_TOKEN is not set; skipping the npm publish."
-            exit 0
-          fi
+          set -euo pipefail
           version=$(node -p "require('./package.json').version")
-          if npm view "adb-bridge@$version" version >/dev/null 2>&1; then
-            echo "adb-bridge@$version is already published; nothing to do."
-            exit 0
+          expected=$(node -e 'const fs=require("node:fs");const crypto=require("node:crypto");console.log("sha512-"+crypto.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64"))' "$BRIDGE_TARBALL")
+          published=$(npm view "adb-bridge@$version" dist.integrity 2>/dev/null || true)
+          if [ -z "$published" ]; then
+            npm publish "$BRIDGE_TARBALL" --access public
+            for attempt in 1 2 3 4 5; do
+              published=$(npm view "adb-bridge@$version" dist.integrity --prefer-online 2>/dev/null || true)
+              [ "$published" = "$expected" ] && break
+              sleep 3
+            done
           fi
-          npm publish --access public
+          if [ "$published" != "$expected" ]; then
+            echo "::error::Published package integrity differs from the verified tarball."
+            exit 1
+          fi
 
   windows:
     runs-on: windows-latest
@@ -146,7 +156,7 @@ jobs:
             dist/*.rpm
 
   publish:
-    needs: [windows, macos, linux]
+    needs: [npm, windows, macos, linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:

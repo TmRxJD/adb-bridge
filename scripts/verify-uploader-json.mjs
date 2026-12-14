@@ -1,111 +1,86 @@
 import assert from 'node:assert/strict'
-import fs from 'node:fs'
-import { createRequire, isBuiltin, registerHooks } from 'node:module'
+import fs from 'node:fs/promises'
+import { createRequire } from 'node:module'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { parseArgs } from 'node:util'
+import { verifyRoutedCloudWrites } from './verify-routed-cloud-writes.mjs'
 
-// Process-local dependency injection: package files and installed dependencies stay untouched.
 const { values } = parseArgs({ options: {
-  'dependencies-root': { type: 'string' },
-  'sdk-root': { type: 'string' },
-  'platform-root': { type: 'string' },
-  'expect-sdk-version': { type: 'string' },
-  'expect-platform-version': { type: 'string' },
+  'installed-root': { type: 'string' },
+  'test-home': { type: 'string' },
 } })
-assert.ok(values['dependencies-root'], '--dependencies-root is required')
-assert.equal(Boolean(values['sdk-root']), Boolean(values['platform-root']), 'Provide both prepared package roots, or neither for registry validation')
-const dependencyRequire = createRequire(pathToFileURL(path.resolve(values['dependencies-root'], 'package.json')))
-const repo = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
-const readPackage = root => JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
-const localPackages = new Map([['adb-bridge', { root: repo, manifest: readPackage(repo) }]])
+const root = values['installed-root']
+  ? path.dirname(createRequire(path.resolve(values['installed-root'], 'package.json')).resolve('adb-bridge/package.json'))
+  : fileURLToPath(new URL('..', import.meta.url))
+const fromBridge = file => import(pathToFileURL(path.join(root, file)).href)
+const sourceRequire = createRequire(path.join(root, 'plugins/uploader-thetower/run-upload.mjs'))
+const manifest = JSON.parse(await fs.readFile(path.join(root, 'package.json'), 'utf8'))
+assert.equal(sourceRequire('thetowersdk/package.json').version, manifest.dependencies.thetowersdk)
 
-function packageFromEntry(name, entry) {
-  let dir = path.dirname(entry)
-  for (let depth = 0; depth < 12; depth++) {
-    const manifestPath = path.join(dir, 'package.json')
-    if (fs.existsSync(manifestPath)) {
-      const manifest = readPackage(dir)
-      if (manifest.name === name) return { root: dir, manifest }
+const { extractBattleRunsFromSave } = await fromBridge('plugins/uploader-thetower/run-upload.mjs')
+const bytes = Buffer.from(JSON.stringify({
+  VersionNumber: 2910, ResearchLevel: [7, 12], UpgradeWorkshopLevel: [42, 18],
+  BattleHistory: [{ Tier: 8, Wave: 1234, CoinsEarned: 1e10, BattleDate: '2026-10-13T12:00:00Z' }],
+}))
+const runs = extractBattleRunsFromSave(bytes)
+assert.equal(runs.length, 1)
+assert.equal(runs[0].tier, 8)
+assert.equal(runs[0].wave, 1234)
+assert.equal(runs[0].coinsEarned, 1e10)
+
+const routed = await fromBridge('plugins/uploader-thetower/routed-run-upload.mjs')
+const { TRACKER_RUN_COLLECTION_IDS } = await fromBridge('dist/tower-platform.cjs')
+await verifyRoutedCloudWrites(routed, TRACKER_RUN_COLLECTION_IDS)
+assert.equal(typeof (await fromBridge('plugins/uploader-thetower/domain-upload.mjs')).uploadDomainsFromSaveBytes, 'function')
+console.log(`Official JSON, domain uploader and scoped battle writes verified through SDK ${manifest.dependencies.thetowersdk}.`)
+
+if (values['test-home']) {
+  process.env.ADB_BRIDGE_HOME = path.resolve(values['test-home'])
+  await fs.mkdir(process.env.ADB_BRIDGE_HOME)
+  const configFile = path.join(process.env.ADB_BRIDGE_HOME, 'uploaders/thetower/config.json')
+  await fs.mkdir(path.dirname(configFile), { recursive: true })
+  await fs.writeFile(configFile, JSON.stringify({ autoUpload: false, filters: { fullExportBackup: true } }))
+  const { findGameProfile, loadUploaderForProfile, startBridge } = await fromBridge('src/index.mjs')
+  const profile = findGameProfile('thetower')
+  const { uploader, error } = await loadUploaderForProfile(profile, () => {}, { install: true })
+  assert.equal(error, null)
+  assert.equal(uploader.getSettings().fullExportBackup, true)
+  assert.equal(uploader.isAutoUploadEnabled(), false)
+  const bridge = await startBridge({
+    gameIds: ['thetower', 'cifi'], port: 0, log: () => {}, watchSave: false, routedBattleUploads: true,
+  })
+  try {
+    assert.deepEqual(bridge.failed, [])
+    assert.equal(bridge.bridges.length, 2)
+    const ports = bridge.bridges.map(game => game.server.address().port)
+    assert.notEqual(ports[0], ports[1])
+    const { WebSocket } = sourceRequire('ws')
+    const socket = new WebSocket(`ws://127.0.0.1:${ports[0]}`)
+    try {
+      const pong = await new Promise((resolve, reject) => {
+        const timeout = setTimeout(() => reject(new Error('Packed bridge PONG timeout')), 5000)
+        socket.once('error', error => { clearTimeout(timeout); reject(error) })
+        socket.once('open', () => socket.send(JSON.stringify({ type: 'PING' })))
+        socket.on('message', message => {
+          const data = JSON.parse(String(message))
+          if (data.type === 'PONG') {
+            clearTimeout(timeout)
+            resolve(data)
+          }
+        })
+      })
+      assert.equal(pong.settings.fullExportBackup, false)
+      assert.equal(pong.autoUpload, false)
+      assert.equal((await uploader.setSettings({ fullExportBackup: false })).fullExportBackup, false)
+      assert.equal(JSON.parse(await fs.readFile(configFile, 'utf8')).filters.fullExportBackup, true)
+      const result = await uploader.upload(bytes)
+      assert.match(result.messages[0], /mapped Android account/)
+    } finally {
+      socket.close()
     }
-    const parent = path.dirname(dir)
-    if (parent === dir) break
-    dir = parent
+  } finally {
+    await bridge.close()
   }
-  assert.fail('No matching manifest within 12 ancestors of ' + name + ' entry: ' + entry)
-}
-
-// Resolve installed package manifests from public entries, not unexported package.json paths.
-const installedPlatformEntry = values['platform-root'] ? null : dependencyRequire.resolve('@tmrxjd/platform/node')
-const installedPlatform = installedPlatformEntry ? packageFromEntry('@tmrxjd/platform', installedPlatformEntry) : null
-const platformRequire = installedPlatformEntry ? createRequire(pathToFileURL(installedPlatformEntry)) : null
-for (const [name, option] of [['@tmrxjd/platform', 'platform-root'], ['thetowersdk', 'sdk-root']]) {
-  const installed = values[option] ? null : name === '@tmrxjd/platform'
-    ? installedPlatform : packageFromEntry(name, platformRequire.resolve('thetowersdk/node'))
-  const root = values[option] ? path.resolve(values[option]) : installed.root
-  const manifest = readPackage(root)
-  assert.equal(manifest.name, name)
-  assert.ok(fs.existsSync(path.join(root, 'dist/node/index.js')), name + ' build is not ready')
-  localPackages.set(name, { root, manifest })
-}
-
-// Capture shared dependencies before registration so their resolution cannot recurse into the hook.
-const dependencyUrls = new Map(['zod', '@tmrxjd/tracker-languages', 'appwrite'].map(name =>
-  [name, pathToFileURL(dependencyRequire.resolve(name)).href],
-))
-let resolvingDependency = false
-const hooks = registerHooks({
-  resolve(specifier, context, nextResolve) {
-    if (resolvingDependency) return nextResolve(specifier, context)
-    if (dependencyUrls.has(specifier)) return { url: dependencyUrls.get(specifier), shortCircuit: true }
-    for (const [name, { root, manifest }] of localPackages) {
-      if (specifier !== name && !specifier.startsWith(name + '/')) continue
-      const key = specifier === name ? '.' : './' + specifier.slice(name.length + 1)
-      const entry = manifest.exports?.[key]
-      const target = typeof entry === 'string' ? entry : entry?.require ?? entry?.default
-      assert.ok(target, 'Missing package export: ' + specifier)
-      return { url: pathToFileURL(path.join(root, target)).href, shortCircuit: true }
-    }
-    if (!isBuiltin(specifier) && !specifier.startsWith('.') && !path.isAbsolute(specifier) && !specifier.startsWith('file:')) {
-      try {
-        return nextResolve(specifier, context)
-      } catch (error) {
-        if (error.code !== 'ERR_MODULE_NOT_FOUND' && error.code !== 'MODULE_NOT_FOUND') throw error
-      }
-      try {
-        resolvingDependency = true
-        const url = pathToFileURL(dependencyRequire.resolve(specifier)).href
-        dependencyUrls.set(specifier, url)
-        return { url, shortCircuit: true }
-      } finally {
-        resolvingDependency = false
-      }
-    }
-    return nextResolve(specifier, context)
-  },
-})
-
-try {
-  const { extractBattleRunsFromSave } = await import('../plugins/uploader-thetower/run-upload.mjs')
-  const bytes = Buffer.from(JSON.stringify({
-    VersionNumber: 2910, ResearchLevel: [7, 12], UpgradeWorkshopLevel: [42, 18],
-    BattleHistory: [{ Tier: 8, Wave: 1234, CoinsEarned: 1e10, BattleDate: '2026-10-13T12:00:00Z' }],
-  }))
-  const runs = extractBattleRunsFromSave(bytes)
-  assert.equal(runs.length, 1, 'The real uploader must extract the official JSON battle')
-  assert.equal(runs[0].tier, 8)
-  assert.equal(runs[0].wave, 1234)
-  assert.equal(runs[0].coinsEarned, 1e10)
-  console.log('PASS: actual uploader extracts one official JSON battle (tier 8, wave 1234, coins 10000000000)')
-  const { verifyRoutedCloudWrites } = await import('./verify-routed-cloud-writes.mjs')
-  await verifyRoutedCloudWrites()
-  console.log('PASS: routed cloud writes scope both halves and recover after an interrupted pair')
-  for (const name of ['@tmrxjd/platform', 'thetowersdk']) {
-    const { root, manifest } = localPackages.get(name)
-    const expected = values[name === 'thetowersdk' ? 'expect-sdk-version' : 'expect-platform-version']
-    if (expected) assert.equal(manifest.version, expected, name + ' release version differs')
-    console.log(name + '@' + manifest.version + (values['sdk-root'] ? ' (prepared build)' : ' (registry install)') + ' ' + root)
-  }
-} finally {
-  hooks.deregister()
+  console.log('Tower and CIFI packed startup verified. Routing preserved the saved backup opt-in and blocked its use.')
 }

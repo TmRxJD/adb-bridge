@@ -1,5 +1,5 @@
 import { Client, Databases, Permission, Role } from 'appwrite'
-import { decodePlayerInfoSaveBytes } from '@tmrxjd/platform/node'
+import { decodePlayerInfoSaveBytes } from 'thetowersdk/node'
 import {
   buildBotsImportPayload,
   buildLabsImportPayload,
@@ -11,6 +11,8 @@ import {
   buildCardsImportPayload,
   buildGuardiansImportPayload,
   buildVaultImportPayload,
+} from '../../dist/tower-platform.cjs'
+import {
   readBotsFromSaveRoot,
   readLabsFromSaveRoot,
   readModulesFromSaveRoot,
@@ -21,7 +23,7 @@ import {
   readVaultFromSaveRoot,
   readWorkshopFromSaveRoot,
   getPresetSnapshot,
-} from '@tmrxjd/platform/tools'
+} from 'thetowersdk/save'
 import { readAccountLink } from './account-link.mjs'
 
 /**

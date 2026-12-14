@@ -2,14 +2,10 @@
  * Optional per-game upload support.
  *
  * Uploading means parsing one specific game's save format and talking to that
- * game's backend. That cannot be made game-agnostic, and wiring it into the
- * core would drag one game's dependencies -- for The Tower, the Appwrite SDK
- * and the whole platform package -- into the install of every user who only
- * plays a different game.
- *
- * So the core knows only this interface. A profile names a module; if that
+ * game's backend. A profile names a module; if that
  * module is installed, it is loaded and used, and if it is not, the game still
- * works as a plain save bridge. Nothing here imports a game's code.
+ * works as a plain save bridge. The first-party Tower uploader is bundled
+ * with adb-bridge so one update delivers both sides of the upload interface.
  *
  * A plugin module must default-export an object with:
  *
@@ -50,6 +46,10 @@
 
 import { ensurePluginCurrent, importInstalledPlugin } from './plugin-install.mjs'
 
+const bundledUploaders = new Map([
+  ['adb-bridge-uploader-thetower', () => import('../../plugins/uploader-thetower/index.mjs')],
+])
+
 /** A plugin that does nothing, used whenever a game has no uploader. */
 export const NO_UPLOADER = Object.freeze({
   isLinked: () => false,
@@ -87,7 +87,8 @@ function isUsable(candidate) {
  * they installed it on purpose and would otherwise see uploads silently do
  * nothing.
  *
- * Looks inside adb-bridge's own tree first, then the bridge's plugins folder and
+ * A bundled uploader takes precedence over older installed copies. Other
+ * modules are looked up in adb-bridge's tree, the bridge's plugins folder and
  * the global npm root (see plugin-install.mjs). With `install`, a plugin found
  * nowhere is installed into the plugins folder -- the CLI passes that, so a
  * user who enabled The Tower gets uploads without a second install step.
@@ -105,10 +106,11 @@ export async function loadUploaderForProfile(profile, log = console.log, options
   }
 
   let loaded
+  const loadBundled = bundledUploaders.get(profile.uploader)
   try {
-    loaded = await import(profile.uploader)
+    loaded = await (loadBundled ? loadBundled() : import(profile.uploader))
   } catch (error) {
-    if (error?.code !== 'ERR_MODULE_NOT_FOUND') return failed(error)
+    if (loadBundled || error?.code !== 'ERR_MODULE_NOT_FOUND') return failed(error)
     try {
       // Install or update before importing: an ES module cannot be reloaded once imported.
       if (options.install) await ensurePluginCurrent(profile.uploader, log)

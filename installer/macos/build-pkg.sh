@@ -29,6 +29,11 @@ install -m 0755 "$here/adb-bridge-launch.command" \
   "$build/core-root/usr/local/share/adb-bridge/adb-bridge-launch.command"
 install -m 0644 "$pkg_root/LICENSE" "$build/core-root/usr/local/share/adb-bridge/LICENSE"
 install -m 0644 "$pkg_root/README.md" "$build/core-root/usr/local/share/adb-bridge/README.md"
+export_launcher="$build/core-root/usr/local/share/adb-bridge/installer/macos-export-bridge"
+mkdir -p "$export_launcher"
+for file in Info.plist launcher.c README.md; do
+  install -m 0644 "$pkg_root/installer/macos-export-bridge/$file" "$export_launcher/$file"
+done
 install -m 0755 "$here/scripts/core/postinstall" "$build/core-scripts/postinstall"
 
 pkgbuild \

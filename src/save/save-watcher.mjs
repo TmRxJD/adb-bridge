@@ -11,11 +11,11 @@ import { isVerboseLogging } from '../log-level.mjs'
 import { recordSaveRead, recordUpload, recordUploadError } from '../activity.mjs'
 
 /**
- * Watches the local game export and uploads new runs when the game writes it,
+ * Checks the official export at the configured interval (30 minutes by default),
  * so runs reach the tracker without the website being open.
  *
- * The game rewrites the save repeatedly around a round ending, so writes are
- * debounced and passes are serialised — never overlap two uploads.
+ * File events track replacements without triggering extra uploads between polls.
+ * Passes are serialised — never overlap two uploads.
  *
  * A pass that finds the same save as last time does nothing. Emulator saves are
  * checked with a one-line `stat` over adb before anything is pulled, so an idle
@@ -52,7 +52,7 @@ export function createSaveWatcher(options = {}) {
   let stopped = false
   let lastMtimeMs = 0
   let watchedPath = null
-  /** Hash of the last save handed to the uploader. */
+  /** Hash of the last successfully uploaded save. */
   let lastHash = null
   /** Where the last emulator save came from, and its stamp at the time. */
   let lastRemote = null
@@ -104,7 +104,9 @@ export function createSaveWatcher(options = {}) {
         return
       }
       const result = await uploader.upload(bytes, { log, reason, profile })
-      lastHash = hash
+      if (result?.retry) {
+        lastRemote = null
+      } else lastHash = hash
       recordUpload(profile?.id, result)
       for (const message of result?.messages ?? []) {
         log(`Auto-upload (${reason}): ${message}`)
@@ -134,7 +136,9 @@ export function createSaveWatcher(options = {}) {
       // fs.watch fires several times per save; only react to real content changes.
       if (profile?.id !== 'thetower' && stat.mtimeMs === lastMtimeMs) return
       lastMtimeMs = stat.mtimeMs
-      scheduleUpload('save changed')
+      // Polling controls background upload cadence; frequent game writes must
+      // not turn a 30-minute preference into a continuous cloud upload.
+      verbose('Export changed; next scheduled scan will check it.')
     } catch {
       // File replaced mid-write; the next event will pick it up.
     }
@@ -189,11 +193,10 @@ export function createSaveWatcher(options = {}) {
   }
 
   /**
-   * No local file means the save is on an emulator. Check it on a slow timer so
-   * emulator users get background uploads too, instead of nothing at all.
+   * Poll both native and emulator exports on the same user-selected cadence.
    */
   async function emulatorPoll() {
-    if (stopped || watcher) return
+    if (stopped) return
     if (!uploader.isAutoUploadEnabled() || !uploader.isLinked()) return
     await runUpload('emulator scan')
   }
