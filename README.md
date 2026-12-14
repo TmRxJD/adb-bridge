@@ -98,12 +98,11 @@ second one. The same game settings are available on each game's website.
 
 ### Code signing
 
-The Windows installer and executables are code signed. The free code signing
-service is provided by [SignPath.io](https://signpath.io/), and the certificate
-by the [SignPath Foundation](https://signpath.io/code-signing-for-open-source).
-
-Signing happens in the release workflow, from a build produced by that workflow
-out of this repository. Nothing is signed from a local machine.
+Check the [release notes](https://github.com/TmRxJD/adb-bridge/releases) for
+the signing status of your Windows installer.
+[Version 0.7.0](https://github.com/TmRxJD/adb-bridge/releases/tag/v0.7.0)
+ships an unsigned Windows installer. When configured, the release workflow
+uses [SignPath.io](https://signpath.io/) to sign the installer.
 
 ### Versioning, and what each number means
 
