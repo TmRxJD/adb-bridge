@@ -2,7 +2,7 @@
 
 **adb-bridge**
 
-Last updated: 10 August 2026
+Last updated: 14 December 2026
 
 adb-bridge is a local program you run on your own computer. It copies a game's
 save file off your Android device and hands it to a website open in your
@@ -16,7 +16,8 @@ identifiers, and phones nothing home. The only network traffic it makes on its
 own is a version check against the public npm registry.
 
 Save data leaves your computer only if you explicitly link an account for a game
-that supports upload, and only to that game's own site.
+that supports upload, and only to that game's service. For The Tower, linking
+an account does not enable full-export backups; those are off by default.
 
 ## What it reads
 
@@ -55,6 +56,16 @@ then, the bridge may upload your save data to that game's service so it can
 process runs while the site is closed. You can turn this off at any time with
 `--no-auto-upload`, or remove the link entirely with `--unlink`. What that site
 then does with the data is covered by that site's own privacy policy.
+
+**Optional full-export backup for The Tower.** This is separate from linked run
+imports. If you turn on Full official export backup in the Tower uploader on a
+supported route, the bridge sends the entire official game export to the Tower
+tracker's Appwrite service. The service keeps one latest export per linked
+tracker account across devices; a newer export replaces the previous one. You
+can retrieve it using the linked account. Turning off the backup switch stops
+future backups but does not delete the copy already stored. Android profile
+routing does not send full-export backups, even if the switch was previously
+turned on.
 
 **To the npm registry.** On start, the bridge asks
 `registry.npmjs.org` for the latest published version so it can tell you about
