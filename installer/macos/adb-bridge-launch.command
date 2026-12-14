@@ -22,10 +22,11 @@ if [ ${#args[@]} -eq 0 ]; then
   args=(--skip-intro --no-boot)
 fi
 
-if command -v adb-bridge >/dev/null 2>&1; then
+package_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [ ! -f "$package_dir/use-bundled-package" ] && command -v adb-bridge >/dev/null 2>&1; then
   adb-bridge "${args[@]}"
 else
-  npx -y adb-bridge@latest "${args[@]}"
+  npx -y --package "$package_dir/adb-bridge.tgz" -- adb-bridge "${args[@]}"
 fi
 status=$?
 

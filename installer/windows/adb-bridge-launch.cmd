@@ -89,11 +89,11 @@ if not defined BRIDGE_JS (
   )
 )
 
+if exist "%~dp0use-bundled-package" set "BRIDGE_JS="
 if defined BRIDGE_JS (
   "%NODE_EXE%" "!BRIDGE_JS!" %BRIDGE_ARGS%
 ) else (
-  rem Not installed globally -- let npx fetch it.
-  call npx -y adb-bridge@latest %BRIDGE_ARGS%
+  call npx -y --package "%~dp0adb-bridge.tgz" -- adb-bridge %BRIDGE_ARGS%
 )
 set "EXITCODE=%errorlevel%"
 

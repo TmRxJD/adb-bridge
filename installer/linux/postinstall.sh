@@ -7,6 +7,9 @@
 set -u
 
 log() { echo "[adb-bridge] $*"; }
+package_dir=/usr/share/adb-bridge
+fallback="$package_dir/use-bundled-package"
+: > "$fallback"
 
 # sudo's secure_path strips most of PATH, so a Node installed anywhere other
 # than /usr/bin is invisible to this script even though the user has it. Look
@@ -16,11 +19,11 @@ for p in /usr/local/bin /opt/homebrew/bin "$HOME/.volta/bin" /usr/local/n/versio
   [ -d "$p" ] && export PATH="$p:$PATH"
 done
 
-if command -v npm >/dev/null 2>&1; then
-  npm install -g adb-bridge@latest --no-audit --no-fund --loglevel=error \
-    || log "global install failed; the launcher will use npx"
+if command -v npm >/dev/null 2>&1 &&
+  npm install -g "$package_dir/adb-bridge.tgz" --no-audit --no-fund --loglevel=error; then
+  rm -f "$fallback"
 else
-  log "npm not reachable from the package script; will try as the installing user"
+  log "Global install unavailable; the launcher will use the bundled package"
 fi
 
 # Enable a game so the bridge has something to serve. Linux packaging has no
@@ -49,9 +52,7 @@ TARGET_HOME="$(getent passwd "$TARGET_USER" | cut -d: -f6)"
 # where the root-level global install above could not run at all.
 enable_as_user() {
   sudo -u "$TARGET_USER" HOME="$TARGET_HOME" bash -lc \
-    'command -v adb-bridge >/dev/null 2>&1 \
-       && exec adb-bridge games add thetower \
-       || exec npx -y adb-bridge@latest games add thetower' >/dev/null 2>&1
+    'exec /usr/bin/adb-bridge-launch games add thetower' >/dev/null 2>&1
 }
 
 if enable_as_user; then

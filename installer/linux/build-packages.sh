@@ -6,6 +6,7 @@
 #  distro's own package manager raises no security warning at all.
 #
 #  Usage:  ./build-packages.sh [version]
+#  Requires dist/adb-bridge-<version>.tgz from npm pack.
 #  Output: dist/adb-bridge_<version>_all.deb
 #          dist/adb-bridge-<version>.noarch.rpm   (when rpmbuild is available)
 #
@@ -25,6 +26,7 @@ mkdir -p "$build/usr/bin" "$build/usr/share/adb-bridge" "$build/usr/share/applic
 install -m 0755 "$here/adb-bridge-launch.sh" "$build/usr/bin/adb-bridge-launch"
 install -m 0644 "$pkg_root/LICENSE" "$build/usr/share/adb-bridge/LICENSE"
 install -m 0644 "$pkg_root/README.md" "$build/usr/share/adb-bridge/README.md"
+install -m 0644 "$dist/adb-bridge-$version.tgz" "$build/usr/share/adb-bridge/adb-bridge.tgz"
 
 cat > "$build/usr/share/applications/adb-bridge.desktop" <<'DESKTOP'
 [Desktop Entry]

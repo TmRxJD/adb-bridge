@@ -9,6 +9,9 @@ setlocal enabledelayedexpansion
 
 set "NPM_TIMEOUT_MS=180000"
 set "SILENT=%~1"
+set "ADB_BRIDGE_ARCHIVE=%~dp0adb-bridge.tgz"
+set "ADB_BRIDGE_FALLBACK=%~dp0use-bundled-package"
+type nul > "%ADB_BRIDGE_FALLBACK%"
 
 rem Make an existing or freshly installed Node visible without opening a new
 rem shell. %ProgramW6432% is the real 64-bit Program Files -- setup is a
@@ -43,11 +46,13 @@ rem Run inline with -Command rather than -File. Execution policy applies to
 rem script files, not -Command, so this needs no -ExecutionPolicy Bypass -- a
 rem setup that does not override the user's policy is one less behaviour for
 rem Defender's heuristics to score. Exit codes: 0 ok, 1 failed, 2 timed out.
-powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; try { $p = Start-Process -FilePath 'npm.cmd' -ArgumentList 'install','-g','adb-bridge@latest','--no-audit','--no-fund','--loglevel=error' -NoNewWindow -PassThru; if ($null -eq $p) { exit 1 }; if (-not $p.WaitForExit(%NPM_TIMEOUT_MS%)) { try { $p.Kill() } catch {}; exit 2 }; exit $p.ExitCode } catch { exit 1 }" < NUL
+powershell -NoProfile -Command "$ErrorActionPreference='SilentlyContinue'; try { $archive = ([string][char]34) + $env:ADB_BRIDGE_ARCHIVE + ([char]34); $p = Start-Process -FilePath 'npm.cmd' -ArgumentList 'install','-g',$archive,'--no-audit','--no-fund','--loglevel=error' -NoNewWindow -PassThru; if ($null -eq $p) { exit 1 }; if (-not $p.WaitForExit(%NPM_TIMEOUT_MS%)) { try { $p.Kill() } catch {}; exit 2 }; exit $p.ExitCode } catch { exit 1 }" < NUL
 if errorlevel 2 (
   echo Global install timed out; ADB Bridge will run via npx instead.
 ) else if errorlevel 1 (
   echo Global install failed; ADB Bridge will run via npx instead.
+) else (
+  del "%ADB_BRIDGE_FALLBACK%"
 )
 
 :done

@@ -7,8 +7,8 @@
  * Requires the Inno Setup 6 compiler:
  *   winget install -e --id JRSoftware.InnoSetup
  *
- * The version comes from package.json, so the installer and the npm package
- * cannot drift apart.
+ * Requires the versioned npm archive in dist. For a development build,
+ * run npm pack --pack-destination dist after installing the dev dependencies.
  */
 import { existsSync, mkdirSync, copyFileSync, readFileSync } from 'node:fs'
 import { generateGamesInclude } from './generate-games.mjs'

@@ -77,6 +77,7 @@ Name: "startup"; Description: "Start &ADB Bridge when I sign in to Windows"; Gro
 
 [Files]
 Source: "bootstrap.cmd"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\dist\adb-bridge-{#MyAppVersion}.tgz"; DestDir: "{app}"; DestName: "adb-bridge.tgz"; Flags: ignoreversion
 Source: "{#MyLauncher}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\..\README.md"; DestDir: "{app}"; Flags: ignoreversion

@@ -4,6 +4,7 @@
 #  Must run on macOS - uses pkgbuild/productbuild from the Xcode CLI tools.
 #
 #  Usage:  ./build-pkg.sh [version]
+#  Requires dist/adb-bridge-<version>.tgz from npm pack.
 #  Output: dist/AdbBridge-<version>.pkg
 #
 #  Games are separate component packages so the installer can offer them as
@@ -29,6 +30,7 @@ install -m 0755 "$here/adb-bridge-launch.command" \
   "$build/core-root/usr/local/share/adb-bridge/adb-bridge-launch.command"
 install -m 0644 "$pkg_root/LICENSE" "$build/core-root/usr/local/share/adb-bridge/LICENSE"
 install -m 0644 "$pkg_root/README.md" "$build/core-root/usr/local/share/adb-bridge/README.md"
+install -m 0644 "$dist/adb-bridge-$version.tgz" "$build/core-root/usr/local/share/adb-bridge/adb-bridge.tgz"
 export_launcher="$build/core-root/usr/local/share/adb-bridge/installer/macos-export-bridge"
 mkdir -p "$export_launcher"
 for file in Info.plist launcher.c README.md; do

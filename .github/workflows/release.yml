@@ -16,7 +16,6 @@ permissions:
 
 jobs:
   npm:
-    if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_npm
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -43,7 +42,13 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/bridge-install" "$RUNNER_TEMP/$artifact" --omit=dev --no-fund --no-audit
           node scripts/verify-uploader-json.mjs --installed-root "$RUNNER_TEMP/bridge-install" --test-home "$RUNNER_TEMP/bridge-home"
           npm audit --prefix "$RUNNER_TEMP/bridge-install" --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-bridge-package
+          path: ${{ env.BRIDGE_TARBALL }}
+          if-no-files-found: error
       - name: Publish to npm
+        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
@@ -65,6 +70,7 @@ jobs:
           fi
 
   windows:
+    needs: npm
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -72,6 +78,10 @@ jobs:
         with:
           node-version: 22
       - run: choco install innosetup --no-progress -y
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-bridge-package
+          path: dist
       - run: node installer/windows/build.mjs
 
       # Signing is optional so forks and unconfigured repos still build. It is
@@ -125,12 +135,17 @@ jobs:
           path: dist/AdbBridgeSetup.exe
 
   macos:
+    needs: npm
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-bridge-package
+          path: dist
       - run: bash installer/macos/build-pkg.sh
         env:
           ADB_BRIDGE_SIGN_ID: ${{ secrets.MACOS_INSTALLER_SIGN_ID }}
@@ -140,6 +155,7 @@ jobs:
           path: dist/*.pkg
 
   linux:
+    needs: npm
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -147,6 +163,10 @@ jobs:
         with:
           node-version: 22
       - run: sudo gem install --no-document fpm
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-bridge-package
+          path: dist
       - run: bash installer/linux/build-packages.sh
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

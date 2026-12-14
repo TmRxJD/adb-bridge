@@ -8,6 +8,10 @@
 set -u
 
 log() { echo "[adb-bridge] $*"; }
+package_dir="${3:-/}"
+package_dir="${package_dir%/}/usr/local/share/adb-bridge"
+fallback="$package_dir/use-bundled-package"
+: > "$fallback"
 
 # Homebrew, and the common version managers, live outside the installer's
 # minimal PATH. On Windows the equivalent oversight made setup declare Node
@@ -25,11 +29,11 @@ if ! command -v node >/dev/null 2>&1; then
   fi
 fi
 
-if command -v npm >/dev/null 2>&1; then
-  npm install -g adb-bridge@latest --no-audit --no-fund --loglevel=error \
-    || log "Global install failed; the launcher will use npx instead"
+if command -v npm >/dev/null 2>&1 &&
+  npm install -g "$package_dir/adb-bridge.tgz" --no-audit --no-fund --loglevel=error; then
+  rm -f "$fallback"
 else
-  log "npm unavailable; the launcher will use npx instead"
+  log "Global install unavailable; the launcher will use the bundled package"
 fi
 
 exit 0

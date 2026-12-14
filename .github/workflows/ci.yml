@@ -29,11 +29,18 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/bridge-install" "$RUNNER_TEMP/$artifact" --omit=dev --no-fund --no-audit
           node scripts/verify-uploader-json.mjs --installed-root "$RUNNER_TEMP/bridge-install" --test-home "$RUNNER_TEMP/bridge-home"
           npm audit --prefix "$RUNNER_TEMP/bridge-install" --omit=dev --audit-level=high
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.os == 'ubuntu-latest'
+        with:
+          name: verified-bridge-package
+          path: ${{ runner.temp }}/adb-bridge-*.tgz
+          if-no-files-found: error
 
   # A clean Windows runner is the sandbox for installer testing. It matters that
   # it is clean: local testing kept hitting a machine with Volta installed, whose
   # shims and package layout masked what a normal user would actually see.
   installer-windows:
+    needs: test
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -43,6 +50,11 @@ jobs:
 
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-bridge-package
+          path: dist
 
       - name: Build installer
         run: node installer/windows/build.mjs
@@ -178,14 +190,19 @@ jobs:
           # Run what the installer put on this machine, not the checkout: the
           # checkout has no node_modules in this job, and the installed copy is
           # the artifact under test.
-          # npm installs both a POSIX shell script and a .cmd shim; Get-Command
-          # finds the extensionless one first, and Start-Process on that fails
-          # with "%1 is not a valid Win32 application". Go through cmd.
-          if (-not (Get-Command adb-bridge -ErrorAction SilentlyContinue)) {
-            throw 'adb-bridge was not installed globally by the installer'
+          $launcher = Join-Path $env:LOCALAPPDATA 'AdbBridge\adb-bridge-launch.cmd'
+          if (Test-Path (Join-Path (Split-Path $launcher) 'use-bundled-package')) {
+            throw 'The installer fell back to npx after a failed global install'
           }
+          $expected = node -p "require('./package.json').version"
+          $actual = & $launcher --version
+          if ($LASTEXITCODE -ne 0 -or "$actual".Trim() -ne $expected) {
+            throw "Installed launcher returned '$actual', expected '$expected'"
+          }
+          Write-Host "Installed bridge version: $expected"
+          $command = '""{0}" --no-boot --no-update --daemon"' -f $launcher
           $p = Start-Process cmd -PassThru -NoNewWindow `
-            -ArgumentList '/c','adb-bridge','--no-boot','--daemon' -RedirectStandardOutput serve.log
+            -ArgumentList '/d','/c',$command -RedirectStandardOutput serve.log
           Start-Sleep 10
           Get-Content serve.log -ErrorAction SilentlyContinue
           $bad = @()
@@ -220,12 +237,18 @@ jobs:
           path: dist/AdbBridgeSetup.exe
 
   installer-macos:
+    needs: test
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-bridge-package
+          path: dist
 
       - name: Build pkg
         run: bash installer/macos/build-pkg.sh
@@ -257,7 +280,13 @@ jobs:
       - name: Serve, and check the port answers
         run: |
           set -euo pipefail
-          adb-bridge --no-boot --daemon > serve.log 2>&1 &
+          launcher=/usr/local/share/adb-bridge/adb-bridge-launch.command
+          [ ! -e /usr/local/share/adb-bridge/use-bundled-package ] || { echo "The global install failed" >&2; exit 1; }
+          expected=$(node -p "require('./package.json').version")
+          actual=$("$launcher" --version)
+          [ "$actual" = "$expected" ] || { echo "Installed launcher returned '$actual', expected '$expected'" >&2; exit 1; }
+          echo "Installed bridge version: $expected"
+          "$launcher" --no-boot --no-update --daemon > serve.log 2>&1 &
           sleep 10
           cat serve.log || true
           nc -z 127.0.0.1 43781 || { echo "port 43781 not served" >&2; exit 1; }
@@ -270,6 +299,7 @@ jobs:
           path: dist/*.pkg
 
   installer-linux:
+    needs: test
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -279,6 +309,11 @@ jobs:
 
       - name: Install fpm
         run: sudo gem install --no-document fpm
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-bridge-package
+          path: dist
 
       - name: Build packages
         run: bash installer/linux/build-packages.sh
@@ -302,7 +337,12 @@ jobs:
           # Use the launcher the package installs to /usr/bin, not a global
           # shim: the npm install ran as root, so its bin directory is not on
           # this user's PATH -- and the launcher is the artifact under test.
-          adb-bridge-launch --no-boot --daemon > serve.log 2>&1 &
+          [ ! -e /usr/share/adb-bridge/use-bundled-package ] || { echo "The global install failed" >&2; exit 1; }
+          expected=$(node -p "require('./package.json').version")
+          actual=$(adb-bridge-launch --version)
+          [ "$actual" = "$expected" ] || { echo "Installed launcher returned '$actual', expected '$expected'" >&2; exit 1; }
+          echo "Installed bridge version: $expected"
+          adb-bridge-launch --no-boot --no-update --daemon > serve.log 2>&1 &
           sleep 12
           cat serve.log || true
           nc -z 127.0.0.1 43781 || { echo "port 43781 not served" >&2; exit 1; }

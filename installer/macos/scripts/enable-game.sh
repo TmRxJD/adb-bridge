@@ -28,12 +28,7 @@ run_as_user() {
   fi
 }
 
-if command -v adb-bridge >/dev/null 2>&1; then
-  run_as_user adb-bridge games add "$GAME" || log "Could not enable $GAME"
-elif command -v npx >/dev/null 2>&1; then
-  run_as_user npx -y adb-bridge@latest games add "$GAME" || log "Could not enable $GAME"
-else
-  log "Neither adb-bridge nor npx is available; run 'adb-bridge games add $GAME' yourself."
-fi
+run_as_user /usr/local/share/adb-bridge/adb-bridge-launch.command games add "$GAME" ||
+  log "Could not enable $GAME; run 'adb-bridge games add $GAME' yourself."
 
 exit 0
