@@ -268,7 +268,7 @@ begin
   Result := True;
 end;
 
-{ Choosing no games would install a bridge that serves nothing. }
+{ Require a game in the interactive wizard. Silent installs may install only the CLI. }
 function NextButtonClick(CurPageID: Integer): Boolean;
 begin
   Result := True;
@@ -276,6 +276,11 @@ begin
   begin
     if not AnyGameSelected() then
     begin
+      if WizardSilent() then
+      begin
+        Log('No games selected for silent install.');
+        Exit;
+      end;
       MsgBox('Pick at least one game, otherwise the bridge has nothing to do.' + #13#10#13#10 +
              'You can always add more later with:  adb-bridge games add <name>',
              mbError, MB_OK);
