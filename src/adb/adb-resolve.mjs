@@ -112,10 +112,43 @@ async function adbRuns(adbPath) {
   }
 }
 
+// Only the developer distribution ships this adb. Never search the retail client.
+export function googlePlayAdbCandidates(env = process.env, locations = []) {
+  const { join, isAbsolute } = path.win32
+  const roots = [env.ProgramW6432, env.ProgramFiles, env['ProgramFiles(x86)'], 'C:\\Program Files']
+    .filter(Boolean).map(dir => join(dir, 'Google', 'Play Games Developer Emulator'))
+  return [...new Set([...roots, ...locations])]
+    .filter(dir => isAbsolute(dir) && /^[a-z]:[\\/]/i.test(dir))
+    .map(dir => join(dir, 'current', 'emulator', 'adb.exe'))
+}
+
+// A custom installation may register InstallLocation in either machine view.
+async function googlePlayAdbPaths() {
+  if (process.platform !== 'win32') return []
+  const defaults = googlePlayAdbCandidates()
+  if (defaults.some(fileExists)) return defaults
+  const reg = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'reg.exe')
+  const key = 'HKLM\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Uninstall'
+  const locations = await Promise.all(['64', '32'].map(async view => {
+    try {
+      const { stdout } = await execFileAsync(reg, ['query', key, '/s', '/f', 'Play Games Developer Emulator', '/d', '/reg:' + view], { windowsHide: true, timeout: 2500 })
+      const subkey = stdout.split(/\r?\n/).find(line => line.startsWith('HKEY_LOCAL_MACHINE\\'))
+      if (!subkey) return null
+      const details = await execFileAsync(reg, ['query', subkey, '/reg:' + view], { windowsHide: true, timeout: 2500 })
+      if (!/^\s*DisplayName\s+REG_SZ\s+(?:Google )?Play Games Developer Emulator\s*$/im.test(details.stdout)) return null
+      return details.stdout.match(/^\s*InstallLocation\s+REG_SZ\s+(.+)$/im)?.[1].trim()
+    } catch {
+      return null // No matching installation in this view.
+    }
+  }))
+  return googlePlayAdbCandidates(process.env, locations.filter(Boolean))
+}
+
 async function orderedCandidates() {
   const fromEnv = process.env.ADB_PATH || process.env.LOCAL_ADB_BRIDGE_ADB
   const all = [
     ...(fromEnv ? [fromEnv] : []),
+    ...(await googlePlayAdbPaths()),
     ...(await adbOnPath()),
     ...commonAdbCandidates(),
     ...winGetPackageAdbCandidates(),
