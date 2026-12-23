@@ -72,6 +72,9 @@ jobs:
   windows:
     needs: npm
     runs-on: windows-latest
+    outputs:
+      setup_sha256: ${{ steps.setup.outputs.sha256 }}
+      signing_notice: ${{ steps.setup.outputs.notice }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -84,20 +87,19 @@ jobs:
           path: dist
       - run: node installer/windows/build.mjs
 
-      # Signing is optional so forks and unconfigured repos still build. It is
-      # not cosmetic: on machines with Smart App Control enforcing, an unsigned
-      # uninstaller is blocked outright, which is not something the installer
-      # can work around.
+      # Signing is optional only when both settings are absent.
       - name: Is signing configured?
         id: signing
         shell: bash
+        env:
+          HAS_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN != '' }}
+          HAS_ORG: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
         run: |
-          if [ -n "${{ secrets.SIGNPATH_API_TOKEN }}" ] && [ -n "${{ vars.SIGNPATH_ORGANIZATION_ID }}" ]; then
-            echo "enabled=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "enabled=false" >> "$GITHUB_OUTPUT"
-            echo "::warning::SignPath is not configured; publishing an unsigned installer."
+          if [[ "$HAS_TOKEN" != "$HAS_ORG" ]]; then
+            echo "::error::Incomplete SignPath configuration."
+            exit 1
           fi
+          echo "enabled=$HAS_TOKEN" >> "$GITHUB_OUTPUT"
 
       - name: Upload unsigned artifact for SignPath
         if: steps.signing.outputs.enabled == 'true'
@@ -106,6 +108,7 @@ jobs:
         with:
           name: unsigned-installer
           path: dist/AdbBridgeSetup.exe
+          if-no-files-found: error
 
       - name: Sign with SignPath
         if: steps.signing.outputs.enabled == 'true'
@@ -119,20 +122,45 @@ jobs:
           wait-for-completion: true
           output-artifact-directory: dist-signed
 
-      - name: Use the signed installer when there is one
+      - name: Verify the final Windows installer
+        id: setup
         shell: pwsh
+        env:
+          SIGNING_ENABLED: ${{ steps.signing.outputs.enabled }}
         run: |
-          if (Test-Path dist-signed\AdbBridgeSetup.exe) {
-            Copy-Item dist-signed\AdbBridgeSetup.exe dist\AdbBridgeSetup.exe -Force
-            Write-Host "Signed: $((Get-AuthenticodeSignature dist\AdbBridgeSetup.exe).Status)"
-          } else {
-            Write-Host 'Unsigned build.'
+          $ErrorActionPreference = 'Stop'
+          $setup = 'dist/AdbBridgeSetup.exe'
+          if ($env:SIGNING_ENABLED -eq 'true') {
+            $signed = 'dist-signed/AdbBridgeSetup.exe'
+            if (!(Test-Path -LiteralPath $signed -PathType Leaf)) {
+              throw "SignPath did not return $signed"
+            }
+            Copy-Item -LiteralPath $signed -Destination $setup -Force
+          } elseif ($env:SIGNING_ENABLED -ne 'false') {
+            throw 'Missing signing configuration result.'
           }
+
+          $signature = Get-AuthenticodeSignature -LiteralPath $setup
+          Write-Host "$setup Authenticode status: $($signature.Status) ($($signature.SignatureType))"
+          if ($env:SIGNING_ENABLED -eq 'true') {
+            if ($signature.Status -ne 'Valid' -or $signature.SignatureType -ne 'Authenticode') {
+              throw 'The final Windows installer must have a valid embedded Authenticode signature.'
+            }
+            $notice = 'The Windows installer (AdbBridgeSetup.exe) has a verified Authenticode signature. Free code signing is provided by [SignPath.io](https://signpath.io/), with a certificate from the [SignPath Foundation](https://signpath.io/code-signing-for-open-source).'
+          } else {
+            if ($signature.Status -ne 'NotSigned') {
+              throw 'Expected an unsigned installer with signing disabled.'
+            }
+            $notice = 'The Windows installer (AdbBridgeSetup.exe) is unsigned.'
+          }
+          "notice=$notice" >> $env:GITHUB_OUTPUT
+          "sha256=$((Get-FileHash -LiteralPath $setup -Algorithm SHA256).Hash.ToLowerInvariant())" >> $env:GITHUB_OUTPUT
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-windows
           path: dist/AdbBridgeSetup.exe
+          if-no-files-found: error
 
   macos:
     needs: npm
@@ -189,10 +217,16 @@ jobs:
       # release silently broke the download buttons until someone edited the
       # site, so publish stable names alongside the versioned ones.
       - name: Give the installers stable names
+        env:
+          SETUP_SHA256: ${{ needs.windows.outputs.setup_sha256 }}
+          SIGNING_NOTICE: ${{ needs.windows.outputs.signing_notice }}
         run: |
           set -euo pipefail
           mkdir -p release
           cp artifacts/release-windows/AdbBridgeSetup.exe release/AdbBridgeSetup.exe
+          test -n "$SIGNING_NOTICE"
+          [[ "$SETUP_SHA256" =~ ^[0-9a-f]{64}$ ]]
+          echo "$SETUP_SHA256  release/AdbBridgeSetup.exe" | sha256sum --check -
           cp artifacts/release-macos/*.pkg              release/AdbBridge.pkg
           cp artifacts/release-linux/*.deb              release/adb-bridge.deb
           # The .rpm only exists when rpmbuild was available on the runner.
@@ -206,10 +240,6 @@ jobs:
         with:
           files: release/*
           generate_release_notes: true
-          # The SignPath Foundation requires the page users download from to
-          # state that the project uses it for code signing. Appended here so
-          # every release carries it, rather than depending on whoever writes
-          # the notes remembering to.
           append_body: true
           body: |
             ## Downloads
@@ -219,13 +249,7 @@ jobs:
 
             ### Code signing
 
-            The Windows installer and executables are code signed. Free code
-            signing is provided by [SignPath.io](https://signpath.io/), with a
-            certificate from the
-            [SignPath Foundation](https://signpath.io/code-signing-for-open-source).
-
-            Artifacts are built and signed by this repository's release
-            workflow. Nothing is signed from a local machine.
+            ${{ needs.windows.outputs.signing_notice }}
 
             ### Privacy
 
