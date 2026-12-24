@@ -400,7 +400,9 @@ function attachWebSocketHandlers(wss, ctx) {
         return
       }
 
-      if (message?.type === 'PULL_SAVE') {
+      // Older bridges reject this distinct operation instead of ignoring an unknown selector.
+      const googlePlay = profile.id === 'thetower' && message?.type === 'PULL_GOOGLE_PLAY_EXPORT'
+      if (message?.type === 'PULL_SAVE' || googlePlay) {
         const customPort =
           message?.customPort != null ? String(message.customPort).trim() : undefined
         const preferPhysicalDevice = Boolean(message?.preferPhysicalDevice)
@@ -408,6 +410,7 @@ function attachWebSocketHandlers(wss, ctx) {
         const consoleUi = new BridgePullConsole({ physical: preferPhysicalDevice })
         try {
           const result = await ctx.pullSave(profile, {
+            ...(googlePlay ? { googlePlay } : {}),
             customPort,
             preferPhysicalDevice,
             preferNativeHost,

@@ -13,6 +13,20 @@ anyone distributing a modified build must publish their changes.
 
 ---
 
+## The Tower on Google Play Games Developer Emulator (Windows)
+
+Use the stable [Developer Emulator](https://developer.android.com/games/playgames/emulator)
+for developer testing. Quit the retail Google Play Games client from the tray first.
+Open The Tower from the emulator's Play Store. In Settings → Account, tap Player ID
+five times, then choose Settings → Toggles → External Tools Export → Manual Export.
+Auto Export is optional.
+
+Install or update ADB Bridge, enable The Tower and start the bridge. In Tracker on
+the same PC, choose the Google Play Games Developer Emulator card. The bridge finds
+the bundled ADB automatically. This card reads only the active Android user's
+game export on localhost:6520. It never switches to a phone or another emulator.
+An explicit ADB_PATH or LOCAL_ADB_BRIDGE_ADB still takes priority.
+
 ## What it actually does
 
 - Talks to your device with `adb`. If there is no working adb, it downloads

@@ -20,7 +20,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   autoUpdate: true,
   /** Reconnect to the last device automatically when the import page opens. */
   autoConnect: true,
-  /** 'emulator' | 'usb' | 'mac' — whichever connect the user last succeeded with. */
+  /** 'google-play' | 'emulator' | 'usb' | 'mac' — whichever connect the user last succeeded with. */
   lastDevice: null,
   /**
    * The emulator ADB address ("127.0.0.1:16384") the last successful pull used. Tried

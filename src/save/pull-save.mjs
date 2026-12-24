@@ -12,7 +12,7 @@ import {
   KNOWN_EMULATOR_ADB_HOSTS,
 } from './device-paths.mjs'
 import { bytesLookLikeSaveFile, bytesLookLikeTowerExport } from './save-bytes.mjs'
-import { resolveDeviceDisplayName } from '../adb/device-label.mjs'
+import { isEmulatorAdbSerial, resolveDeviceDisplayName } from '../adb/device-label.mjs'
 import {
   discoverNativeHostSave,
   formatNativeHostPullResult,
@@ -112,11 +112,7 @@ export function buildKnownHosts(customPort, lastHost = null) {
   return hosts
 }
 
-/** True for TCP emulators (127.0.0.1:port) and the Android Emulator serial form. */
-export function isEmulatorAdbSerial(serial) {
-  const trimmed = String(serial ?? '').trim()
-  return /^127\.0\.0\.1:\d+$/.test(trimmed) || /^emulator-\d+$/.test(trimmed)
-}
+export { isEmulatorAdbSerial }
 
 export function orderSerialsForPullAttempts(serials, hostPriority) {
   const ordered = []
@@ -868,6 +864,13 @@ export async function pullSave(profile, options = {}) {
 
   consoleUi?.log('Sync request received from website', 0.05)
 
+  if (options.googlePlay) {
+    if (profile.id !== 'thetower' || preferPhysical || preferNativeHost) {
+      throw new TypeError('Google Play requires the Tower emulator import.')
+    }
+    return pullGooglePlayExport(profile, consoleUi)
+  }
+
   if (preferNativeHost) {
     consoleUi?.log('Scanning native macOS / Windows / Linux game install…', 0.2)
     const nativeOnly = await discoverNativeHostSave(profile)
@@ -989,6 +992,32 @@ async function readTowerSourceIdentity(serial, run) {
   return { user, androidId: androidId.toLowerCase(), bootId: bootId.toLowerCase() }
 }
 
+// Explicit selection never falls through to a phone, a second emulator, Downloads
+// or a native save. Reuse the routing reader's active-user and identity checks.
+async function pullGooglePlayExport(profile, consoleUi) {
+  const host = 'localhost:6520'
+  const select = serials => [host, '127.0.0.1:6520'].find(serial => serials.includes(serial))
+  await ensureAdbServer()
+  let serial = select(await listDeviceSerials())
+  if (!serial) {
+    await connectHost(host)
+    serial = select(await listDeviceSerials())
+  }
+  if (!serial) throw new BridgeNoDeviceError('Start Google Play Games Developer Emulator and open The Tower, then retry.')
+  if (!await waitForAndroidBoot(serial, { onProgress: msg => consoleUi?.log(msg) })) {
+    throw new BridgeNoDeviceError('Wait for Google Play Games Developer Emulator to finish starting, then retry.')
+  }
+  const [source] = await discoverTowerRoutingSources(profile, { resolveTargets: () => [serial] })
+  if (!source.bytes) throw new BridgeSaveNotFoundError(source.error || TOWER_EXPORT_HELP, serial)
+  return {
+    deviceSerial: serial,
+    deviceLabel: 'Google Play Games Developer Emulator',
+    remotePath: source.remotePath,
+    base64: source.bytes.toString('base64'),
+    byteLength: source.bytes.byteLength,
+  }
+}
+
 /** One account export per active Android user. Download copies cannot prove provenance. */
 export async function discoverTowerRoutingSources(profile, deps = {}) {
   if (profile?.id !== 'thetower') return []
@@ -1012,7 +1041,7 @@ export async function discoverTowerRoutingSources(profile, deps = {}) {
         if (after.user !== identity.user || after.androidId !== identity.androidId || after.bootId !== identity.bootId) {
           throw new Error('Android identity changed while reading the export.')
         }
-        return { deviceSerial, label, ...identity, bytes: found.bytes }
+        return { deviceSerial, label, ...identity, remotePath, bytes: found.bytes }
       }
       throw new Error('Create an official export in the active Android user before mapping this device.')
     } catch (error) {

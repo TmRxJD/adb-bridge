@@ -4,9 +4,9 @@ import { requireAdbExecutable } from './adb-resolve.mjs'
 
 const execFileAsync = promisify(execFile)
 
-function isEmulatorSerial(serial) {
+export function isEmulatorAdbSerial(serial) {
   const trimmed = String(serial ?? '').trim()
-  return /^127\.0\.0\.1:\d+$/.test(trimmed) || /^emulator-\d+$/.test(trimmed)
+  return /^(?:127\.0\.0\.1|localhost):\d+$/.test(trimmed) || /^emulator-\d+$/.test(trimmed)
 }
 
 function titleCaseWord(word) {
@@ -49,7 +49,7 @@ async function getProp(serial, key) {
  */
 export async function resolveDeviceDisplayName(serial) {
   const trimmed = String(serial ?? '').trim()
-  if (!trimmed || isEmulatorSerial(trimmed)) {
+  if (!trimmed || isEmulatorAdbSerial(trimmed)) {
     return null
   }
 
