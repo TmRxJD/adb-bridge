@@ -11,6 +11,7 @@ on:
         default: false
 
 permissions:
+  actions: read
   contents: write
   id-token: write
 
@@ -34,10 +35,33 @@ jobs:
             echo "Tag $tag does not match package.json $pkg" >&2
             exit 1
           fi
+      # Promote the exact tested 0.7.1 bytes. Native builds include timestamps.
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51583194855
+          path: ${{ runner.temp }}/candidate
+        if: github.ref == 'refs/tags/v0.7.1'
+      - name: Check every frozen 0.7.1 asset before publishing
+        if: github.ref == 'refs/tags/v0.7.1'
+        working-directory: ${{ runner.temp }}/candidate
+        run: |
+          sha256sum --check --strict <<'SUMS'
+          581141cc21f7b893eedc32cbc7cbaeff7337d37e45ff562fa5aed36ff2ef3120  release-linux/adb-bridge-0.7.1.noarch.rpm
+          2cce409f7c50ace5281f311862003f9be5fad12b0421b52856d6655eb4ba8d6d  release-linux/adb-bridge_0.7.1_all.deb
+          c6a497d3cc4efc379e7f965e04ef3207a4c4abfdc2514fd6a41e65b7a185b6a7  release-macos/AdbBridge-0.7.1.pkg
+          40b730cdc6f2ff3bb9ae1a374512fea6aaf42d0e91edd1c3283aca52de326b93  release-windows/AdbBridgeSetup.exe
+          a01057faac3eff0c90cfcc5af2d8e5e25203c3880f6b89096ae19156eff28643  verified-bridge-package/adb-bridge-0.7.1.tgz
+          SUMS
+          cp verified-bridge-package/adb-bridge-0.7.1.tgz "$RUNNER_TEMP/"
       - name: Verify the package that will be published
         run: |
           set -euo pipefail
-          artifact="$(npm pack --pack-destination "$RUNNER_TEMP" --json | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8'))[0].filename")"
+          if [[ "$GITHUB_REF" == refs/tags/v0.7.1 ]]; then
+            artifact=adb-bridge-0.7.1.tgz
+          else
+            artifact="$(npm pack --pack-destination "$RUNNER_TEMP" --json | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8'))[0].filename")"
+          fi
           echo "BRIDGE_TARBALL=$RUNNER_TEMP/$artifact" >> "$GITHUB_ENV"
           npm install --prefix "$RUNNER_TEMP/bridge-install" "$RUNNER_TEMP/$artifact" --omit=dev --no-fund --no-audit
           node scripts/verify-uploader-json.mjs --installed-root "$RUNNER_TEMP/bridge-install" --test-home "$RUNNER_TEMP/bridge-home"
@@ -85,7 +109,15 @@ jobs:
         with:
           name: verified-bridge-package
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51583194855
+          name: release-windows
+          path: dist
+        if: github.ref == 'refs/tags/v0.7.1'
       - run: node installer/windows/build.mjs
+        if: github.ref != 'refs/tags/v0.7.1'
 
       # Signing is optional only when both settings are absent.
       - name: Is signing configured?
@@ -174,7 +206,15 @@ jobs:
         with:
           name: verified-bridge-package
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51583194855
+          name: release-macos
+          path: dist
+        if: github.ref == 'refs/tags/v0.7.1'
       - run: bash installer/macos/build-pkg.sh
+        if: github.ref != 'refs/tags/v0.7.1'
         env:
           ADB_BRIDGE_SIGN_ID: ${{ secrets.MACOS_INSTALLER_SIGN_ID }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -195,7 +235,15 @@ jobs:
         with:
           name: verified-bridge-package
           path: dist
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 51583194855
+          name: release-linux
+          path: dist
+        if: github.ref == 'refs/tags/v0.7.1'
       - run: bash installer/linux/build-packages.sh
+        if: github.ref != 'refs/tags/v0.7.1'
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-linux
@@ -232,6 +280,16 @@ jobs:
           # The .rpm only exists when rpmbuild was available on the runner.
           if compgen -G 'artifacts/release-linux/*.rpm' > /dev/null; then
             cp artifacts/release-linux/*.rpm release/adb-bridge.rpm
+          fi
+          if [[ "$GITHUB_REF" == refs/tags/v0.7.1 ]]; then
+            (cd artifacts && sha256sum --check --strict <<'SUMS'
+          581141cc21f7b893eedc32cbc7cbaeff7337d37e45ff562fa5aed36ff2ef3120  release-linux/adb-bridge-0.7.1.noarch.rpm
+          2cce409f7c50ace5281f311862003f9be5fad12b0421b52856d6655eb4ba8d6d  release-linux/adb-bridge_0.7.1_all.deb
+          c6a497d3cc4efc379e7f965e04ef3207a4c4abfdc2514fd6a41e65b7a185b6a7  release-macos/AdbBridge-0.7.1.pkg
+          40b730cdc6f2ff3bb9ae1a374512fea6aaf42d0e91edd1c3283aca52de326b93  release-windows/AdbBridgeSetup.exe
+          a01057faac3eff0c90cfcc5af2d8e5e25203c3880f6b89096ae19156eff28643  verified-bridge-package/adb-bridge-0.7.1.tgz
+          SUMS
+            )
           fi
           ls -la release
 
