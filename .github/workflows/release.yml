@@ -5,25 +5,49 @@ on:
     tags: ['v*']
   workflow_dispatch:
     inputs:
+      version:
+        description: 'Exact version at selected ref (no automatic version bump)'
+        required: true
+        type: string
       publish_npm:
-        description: 'Publish to npm as well'
+        description: 'Publish to npm using trusted publishing (unchecked = dry-run only)'
         type: boolean
         default: false
 
 permissions:
   actions: read
-  contents: write
-  id-token: write
+  contents: read
+
+concurrency:
+  group: bridge-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   npm:
     runs-on: ubuntu-latest
+    outputs:
+      integrity: ${{ steps.pack.outputs.integrity }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 22
-          registry-url: https://registry.npmjs.org
+      - name: Verify exact ref and package before building
+        env:
+          REQUESTED_VERSION: ${{ inputs.version }}
+          PUBLISH_NPM: ${{ inputs.publish_npm }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REPOSITORY" == TmRxJD/adb-bridge ]]
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            [[ "$REQUESTED_VERSION" == "$version" ]]
+            if [[ "$PUBLISH_NPM" == true ]]; then [[ "$GITHUB_REF" == refs/heads/main ]]; fi
+          else
+            [[ "$GITHUB_REF" == "refs/tags/v$version" ]]
+          fi
+          node -e 'const p=require("./package.json");if(p.name!=="adb-bridge"||p.repository?.url!=="git+https://github.com/TmRxJD/adb-bridge.git")process.exit(1)'
       - run: npm ci --omit=peer
       - run: npm run lint && npm run lint:syntax && npm run lint:version-reach && npm test
       - name: Check the tag matches package.json
@@ -55,6 +79,7 @@ jobs:
           SUMS
           cp verified-bridge-package/adb-bridge-0.7.1.tgz "$RUNNER_TEMP/"
       - name: Verify the package that will be published
+        id: pack
         run: |
           set -euo pipefail
           if [[ "$GITHUB_REF" == refs/tags/v0.7.1 ]]; then
@@ -63,35 +88,69 @@ jobs:
             artifact="$(npm pack --pack-destination "$RUNNER_TEMP" --json | node -p "JSON.parse(require('node:fs').readFileSync(0,'utf8'))[0].filename")"
           fi
           echo "BRIDGE_TARBALL=$RUNNER_TEMP/$artifact" >> "$GITHUB_ENV"
+          version=$(node -p "require('./package.json').version")
+          [[ "$artifact" == "adb-bridge-$version.tgz" ]]
+          tar -xOf "$RUNNER_TEMP/$artifact" package/package.json > "$RUNNER_TEMP/bridge-manifest.json"
+          node -e 'const p=require(process.env.RUNNER_TEMP+"/bridge-manifest.json"),source=require("./package.json");if(p.name!=="adb-bridge"||p.version!==source.version||p.repository?.url!=="git+https://github.com/TmRxJD/adb-bridge.git")process.exit(1);for(const v of Object.values(p.dependencies||{}))if(/^(file:|workspace:|link:)/.test(v))process.exit(1)'
           npm install --prefix "$RUNNER_TEMP/bridge-install" "$RUNNER_TEMP/$artifact" --omit=dev --no-fund --no-audit
           node scripts/verify-uploader-json.mjs --installed-root "$RUNNER_TEMP/bridge-install" --test-home "$RUNNER_TEMP/bridge-home"
           npm audit --prefix "$RUNNER_TEMP/bridge-install" --omit=dev --audit-level=high
+          expected=$(node -e 'const fs=require("node:fs");const crypto=require("node:crypto");console.log("sha512-"+crypto.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64"))' "$RUNNER_TEMP/$artifact")
+          echo "integrity=$expected" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            status=$(curl --silent --show-error --output "$RUNNER_TEMP/bridge-existing.json" --write-out '%{http_code}' "https://registry.npmjs.org/adb-bridge/$version")
+            case "$status" in
+              404) npm publish "$RUNNER_TEMP/$artifact" --dry-run --ignore-scripts --access public --registry=https://registry.npmjs.org ;;
+              200) npm pack "$RUNNER_TEMP/$artifact" --dry-run --ignore-scripts --registry=https://registry.npmjs.org
+                   echo "Version already exists; validated archive only, no overwrite attempted." ;;
+              *) echo "Unexpected registry status $status"; exit 1 ;;
+            esac
+          fi
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: verified-bridge-package
           path: ${{ env.BRIDGE_TARBALL }}
           if-no-files-found: error
-      - name: Publish to npm
-        if: startsWith(github.ref, 'refs/tags/v') || inputs.publish_npm
+
+  npm-publish:
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_npm == true
+    needs: npm
+    runs-on: ubuntu-latest
+    environment: npm-publish
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+      - run: npm install --global npm@11.15.0 --registry=https://registry.npmjs.org --no-audit --no-fund
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-bridge-package
+          path: ${{ runner.temp }}/candidate
+      - name: Publish exactly the verified archive using npm OIDC
+        working-directory: ${{ runner.temp }}/candidate
         env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          VERSION: ${{ inputs.version }}
+          EXPECTED: ${{ needs.npm.outputs.integrity }}
         run: |
           set -euo pipefail
-          version=$(node -p "require('./package.json').version")
-          expected=$(node -e 'const fs=require("node:fs");const crypto=require("node:crypto");console.log("sha512-"+crypto.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64"))' "$BRIDGE_TARBALL")
-          published=$(npm view "adb-bridge@$version" dist.integrity 2>/dev/null || true)
-          if [ -z "$published" ]; then
-            npm publish "$BRIDGE_TARBALL" --access public
-            for attempt in 1 2 3 4 5; do
-              published=$(npm view "adb-bridge@$version" dist.integrity --prefer-online 2>/dev/null || true)
-              [ "$published" = "$expected" ] && break
-              sleep 3
-            done
-          fi
-          if [ "$published" != "$expected" ]; then
-            echo "::error::Published package integrity differs from the verified tarball."
-            exit 1
-          fi
+          [[ "$GITHUB_REPOSITORY" == TmRxJD/adb-bridge && "$GITHUB_REF" == refs/heads/main && "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          artifact="adb-bridge-$VERSION.tgz"
+          [[ $(node -e 'const fs=require("node:fs"),crypto=require("node:crypto");console.log("sha512-"+crypto.createHash("sha512").update(fs.readFileSync(process.argv[1])).digest("base64"))' "$artifact") == "$EXPECTED" ]]
+          if [[ -n "${NODE_AUTH_TOKEN:-}" || -n "${NPM_TOKEN:-}" ]]; then echo 'Unexpected npm credential'; exit 1; fi
+          status=$(curl --silent --show-error --output existing.json --write-out '%{http_code}' "https://registry.npmjs.org/adb-bridge/$VERSION")
+          case "$status" in
+            404) npm publish "$artifact" --ignore-scripts --access public --registry=https://registry.npmjs.org ;;
+            200) node -e 'if(require("./existing.json").dist?.integrity!==process.env.EXPECTED)process.exit(1)' ;;
+            *) echo "Unexpected registry status $status"; exit 1 ;;
+          esac
+          for attempt in 1 2 3 4 5; do
+            if node -e '(async()=>{const r=await fetch("https://registry.npmjs.org/adb-bridge/"+process.env.VERSION,{cache:"no-store"});if(!r.ok)throw Error();const p=await r.json();if(p.dist?.integrity!==process.env.EXPECTED)throw Error();const expected="https://registry.npmjs.org/adb-bridge/-/adb-bridge-"+process.env.VERSION+".tgz";if(p.dist.tarball!==expected)throw Error();const t=await fetch(expected,{cache:"no-store",redirect:"error"});if(!t.ok)throw Error();const h="sha512-"+require("node:crypto").createHash("sha512").update(Buffer.from(await t.arrayBuffer())).digest("base64");if(h!==process.env.EXPECTED)throw Error()})().catch(()=>process.exit(1))'; then exit 0; fi
+            sleep 3
+          done
+          echo "Registry readback did not match the exact approved bytes"; exit 1
 
   windows:
     needs: npm
@@ -255,6 +314,8 @@ jobs:
     needs: [npm, windows, macos, linux]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
