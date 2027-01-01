@@ -257,3 +257,8 @@ Its server function and isolated collection schema are documented in
 [`backend/latest-export/README.md`](backend/latest-export/README.md). Background
 upload polling defaults to 30 minutes; it never requests a game export or changes
 gameplay. It uploads an official export only when the game has written one.
+
+## Maintainer Releases
+
+See [Trusted npm Releases](docs/trusted-publishing.md) for the deliberate hosted
+publication flow and separate installer-tag process.
